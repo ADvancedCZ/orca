@@ -25,13 +25,17 @@ export function installBrowserGuestBeforeUnloadProtection(
     if (this !== window || type !== 'beforeunload' || !listener || signal?.aborted) {
       return
     }
+    const capture = captureOf(options)
     const captures = listeners.get(listener) ?? new Set<boolean>()
-    captures.add(captureOf(options))
+    if (captures.has(capture)) {
+      return
+    }
+    captures.add(capture)
     listeners.set(listener, captures)
     signal?.addEventListener(
       'abort',
       () => {
-        captures.delete(captureOf(options))
+        captures.delete(capture)
         if (captures.size === 0) {
           listeners.delete(listener)
         }
