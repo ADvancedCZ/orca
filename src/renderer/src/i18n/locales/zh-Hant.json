@@ -22006,7 +22006,6 @@
         "imageCount_one": "{{count}} 張圖片",
         "imageCount_other": "{{count}} 張圖片",
         "queued": "已排隊",
-        "clearAll": "全部清除",
         "editReturned": "你編輯的內容已放入聊天輸入框。",
         "commandsUnsupported": "排隊的訊息中無法儲存命令。",
         "imageCount": "{{count}} 張圖片",
@@ -22014,7 +22013,12 @@
         "couldNotSend": "無法傳送",
         "retry": "重試",
         "showLessRows": "收合",
-        "moreRows": "還有 {{value0}} 則"
+        "moreRows": "還有 {{value0}} 則",
+        "clear": "清除",
+        "autoResumes": "將自動繼續",
+        "waitsForLimit": "等待額度恢復",
+        "pausedStopped": "已停止",
+        "pausedFailed": "失敗"
       },
       "thought": "已思考",
       "thoughtForDuration": "思考了 {{duration}}",

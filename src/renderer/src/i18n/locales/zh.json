@@ -21161,7 +21161,6 @@
         "imageCount_one": "{{count}} 张图片",
         "imageCount_other": "{{count}} 张图片",
         "queued": "已排队",
-        "clearAll": "全部清除",
         "imageCount": "{{count}} 张图片",
         "queuedCount_other": "{{count}} 条排队中",
         "couldNotSend": "无法发送",
@@ -21169,7 +21168,12 @@
         "showLessRows": "收起",
         "moreRows": "还有 {{value0}} 条",
         "editReturned": "你编辑的内容已放入聊天输入框",
-        "commandsUnsupported": "排队的消息中无法保存命令"
+        "commandsUnsupported": "排队的消息中无法保存命令",
+        "clear": "清除",
+        "autoResumes": "将自动继续",
+        "waitsForLimit": "等待额度恢复",
+        "pausedStopped": "已停止",
+        "pausedFailed": "失败"
       },
       "thought": "已思考",
       "thoughtForDuration": "思考了 {{duration}}",

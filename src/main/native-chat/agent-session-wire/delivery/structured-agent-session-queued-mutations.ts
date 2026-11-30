@@ -310,7 +310,12 @@ export function resumeStructuredAgentQueue(
     run: async (ctx) => ({
       ok: true,
       value: {
-        resumed: await resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt)
+        // Sending into a limit that still holds fails at once and spends the card: keep it held.
+        resumed:
+          !context.usageLimitInForce?.(
+            params.envelope.sessionId,
+            await ctx.journal.reads.usageLimitCut()
+          ) && (await resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt))
       }
     }),
     // Replay must not lift a newer pause.

@@ -255,7 +255,7 @@ export class StructuredAgentSessionHost {
       runtimeState: this.runtimeState,
       attachContext: () => this.attachContext(),
       trackProviderOperation: (operation) => this.tasks.trackAttach(operation),
-      serialize: (sessionId, task) => this.serialize(sessionId, task),
+      host: this,
       now: () => this.now()
     })
 

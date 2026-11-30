@@ -222,6 +222,14 @@ export function queuedMessageCardNeedsAttention(
   return card.state === 'returned' || card.pausedReason === QUEUED_MESSAGE_PAUSED_SEND_FAILED
 }
 
+/** What Clear deletes: the tray's own cards, without a send already on its way. Pass the tray's
+ *  cards (`composerQueuedCards`), never the host's whole queue: agent mail the transcript draws stays. */
+export function queuedMessagesClearIds(
+  trayCards: readonly Pick<QueuedMessageCard, 'messageId' | 'hold'>[]
+): string[] {
+  return trayCards.filter((card) => card.hold !== 'sending').map((card) => card.messageId)
+}
+
 /** Offer Resume only while the queue pause holds a card it could actually send, or another agent's
  *  waiting mail the transcript draws instead of a card. */
 export function queuedMessagesQueuePause(

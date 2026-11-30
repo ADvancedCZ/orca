@@ -22433,7 +22433,6 @@
         "imageCount_one": "{{count}} image",
         "imageCount_other": "{{count}} images",
         "queued": "Queued",
-        "clearAll": "Clear all",
         "editReturned": "Your edit is in the chat box.",
         "commandsUnsupported": "Commands can't be saved in a queued message.",
         "imageCount": "{{count}} images",
@@ -22442,7 +22441,12 @@
         "couldNotSend": "Couldn't send",
         "retry": "Retry",
         "showLessRows": "Show less",
-        "moreRows": "+{{value0}} more"
+        "moreRows": "+{{value0}} more",
+        "clear": "Clear",
+        "autoResumes": "auto-resumes",
+        "waitsForLimit": "waits for limit",
+        "pausedStopped": "stopped",
+        "pausedFailed": "failed"
       },
       "thought": "Thought",
       "thoughtForDuration": "Thought for {{duration}}",

@@ -30,6 +30,8 @@ import type { StructuredAgentSessionConversations } from './structured-agent-ses
 import type * as conversation from '../delivery/structured-agent-session-host-delivery'
 import type { StructuredAgentSessionHostRuntimeState } from './structured-agent-session-host-runtime-state'
 import type { wireStructuredAgentSessionQueuedMessages } from '../delivery/structured-agent-session-queued-wiring'
+import type { StructuredAgentSessionHost } from './structured-agent-session-host'
+import type { StructuredAgentSessionUsageLimitContinue } from '../recovery/structured-agent-session-usage-limit-continue'
 
 type Inputs = {
   deps: StructuredAgentSessionHostDeps
@@ -40,7 +42,10 @@ type Inputs = {
   queued: ReturnType<typeof wireStructuredAgentSessionQueuedMessages>
   runtimeState: StructuredAgentSessionHostRuntimeState
   attachContext: () => StructuredAgentSessionAttachContext
-  serialize: StructuredAgentSessionMutationContext['serialize']
+  /** Read per call: the usage-limit sweep starts after the first context is made. */
+  host: Pick<StructuredAgentSessionHost, 'serialize'> & {
+    usageLimitContinue?: Pick<StructuredAgentSessionUsageLimitContinue, 'limitInForce'>
+  }
   trackProviderOperation: NonNullable<
     StructuredAgentSessionMutationContext['trackProviderOperation']
   >
@@ -82,7 +87,7 @@ export function createStructuredAgentSessionHostMutationContext(
     captureChildWorkStops: input.clientDelivery.captureChildWorkStops,
     childWorkOpen: input.clientDelivery.childWorkOpen,
     childWorkIncomplete: input.clientDelivery.childWorkIncomplete,
-    serialize: input.serialize,
+    serialize: (sessionId, task) => input.host.serialize(sessionId, task),
     openConversation: input.conversationDelivery.open,
     claimAgent: (sessionId, callerKey) =>
       agentStart.claimOperationStart(input.attachContext(), sessionId, callerKey),
@@ -96,6 +101,8 @@ export function createStructuredAgentSessionHostMutationContext(
     wakeDelivery: (sessionId) => input.conversationDelivery.loop.wake(sessionId),
     stopAgent: (sessionId, ending) => input.lifetime.stopAgent(sessionId, ending),
     wakeQueuedDrain: (sessionId) => input.queued.drain.schedule(sessionId),
+    usageLimitInForce: (sessionId, cut) =>
+      input.host.usageLimitContinue?.limitInForce(sessionId, cut) ?? false,
     acquireAborts: input.runtimeState.acquireAborts,
     now: input.now
   }

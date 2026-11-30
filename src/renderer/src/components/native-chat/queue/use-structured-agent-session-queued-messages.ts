@@ -27,6 +27,7 @@ import type { StructuredAgentSessionPendingSend } from '../session/structured/de
 import {
   headSteerableQueuedMessageCard,
   projectQueuedMessageCards,
+  queuedMessagesClearIds,
   type QueuedMessageCard
 } from '../../../../../shared/agent-session/view/structured-agent-session-queued-cards'
 import { useStructuredAgentSessionWaitingAgentMail } from './use-structured-agent-session-waiting-agent-mail'
@@ -52,7 +53,7 @@ export type StructuredAgentSessionQueuedMessagesController = {
   pause: { reason: string } | null
   /** Whether the host lifted the pause; a failure is a toast, and Resume is the retry. */
   resume: () => Promise<boolean>
-  /** Delete every card shown; false when one could not be (already a toast). */
+  /** Delete every card the tray shows; false when one could not be (already a toast). */
   clear: () => Promise<boolean>
   /** Resume or Clear all on its way: both header actions grey, and the pressed one spins. */
   queuePending: QueuedMessagesPendingAction | null
@@ -164,11 +165,11 @@ export function useStructuredAgentSessionQueuedMessages(args: {
     args.editTransport,
     capturePresentation
   )
-  // Clear all takes every message the host holds, waiting agent mail included, as it did as cards.
-  const heldRef = useRef(allCards)
+  // Clear takes only what the tray shows: agent mail the transcript draws stays, with its own Delete.
+  const shownRef = useRef(cards)
   useEffect(() => {
-    heldRef.current = allCards
-  }, [allCards])
+    shownRef.current = cards
+  }, [cards])
 
   // Kept with the chat tab: a view released mid-request returns still excluding what that request holds.
   // Read synchronously, so same-frame double clicks and chords are refused before disabled state renders.
@@ -266,13 +267,11 @@ export function useStructuredAgentSessionQueuedMessages(args: {
     [inFlight]
   )
 
-  const clearCapable = !allCards.some(
+  const clearCapable = !cards.some(
     (card) => card.hold === 'sending' || inFlight.has(card.messageId)
   )
   const clear = useCallback(async (): Promise<boolean> => {
-    const messageIds = heldRef.current
-      .filter((card) => card.hold !== 'sending')
-      .map((card) => card.messageId)
+    const messageIds = queuedMessagesClearIds(shownRef.current)
     if (!clearCapable || messageIds.length === 0) {
       return false
     }
