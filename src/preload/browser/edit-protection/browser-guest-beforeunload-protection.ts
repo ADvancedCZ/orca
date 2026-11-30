@@ -21,8 +21,11 @@ export function installBrowserGuestBeforeUnloadProtection(
     options?: boolean | AddEventListenerOptions
   ): void {
     add.call(this, type, listener, options)
+    if (this !== window || type !== 'beforeunload' || !listener) {
+      return
+    }
     const signal = typeof options === 'object' ? options?.signal : undefined
-    if (this !== window || type !== 'beforeunload' || !listener || signal?.aborted) {
+    if (signal?.aborted) {
       return
     }
     const capture = captureOf(options)
