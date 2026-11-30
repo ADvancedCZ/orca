@@ -180,8 +180,10 @@ export class OffscreenBrowserBackend implements BrowserBackend {
           release: () => this.releasePage(browserPageId, 'guest-destroyed')
         })
       this.idleClock.track(browserPageId, win.webContents, onIdle)
-      resumeOffscreenIdleClockOnProtectionReport(win.webContents, () =>
-        this.idleClock.restart(browserPageId, win.webContents, onIdle)
+      resumeOffscreenIdleClockOnProtectionReport(
+        win.webContents,
+        () => this.idleClock.restart(browserPageId, win.webContents, onIdle),
+        () => this.windowsByPageId.get(browserPageId) === win
       )
     }
 

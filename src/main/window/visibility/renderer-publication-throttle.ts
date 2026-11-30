@@ -52,6 +52,10 @@ export class RendererPublicationThrottle {
     }
   }
 
+  isLeased(target: RendererPublicationThrottleTarget): boolean {
+    return this.leasesByTarget.has(target)
+  }
+
   acquire(target: RendererPublicationThrottleTarget): () => void {
     const pendingRestore = this.pendingRestores.get(target)
     if (pendingRestore !== undefined) {

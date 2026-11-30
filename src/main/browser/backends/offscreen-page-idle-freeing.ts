@@ -84,6 +84,9 @@ export class OffscreenPageIdleClock {
       stopObserving()
       this.clear(browserPageId)
     })
+    if (rendererPublicationThrottle.isLeased(contents)) {
+      return
+    }
     arm()
   }
 

@@ -5,7 +5,7 @@ export function installBrowserGuestBeforeUnloadProtection(
   const listeners = new Map<EventListenerOrEventListenerObject, Set<boolean>>()
   let protectedPage: boolean | undefined
   const captureOf = (options?: boolean | AddEventListenerOptions): boolean =>
-    typeof options === 'boolean' ? options : options?.capture === true
+    typeof options === 'boolean' ? options : Boolean(options?.capture)
   const sync = (): void => {
     const next = listeners.size > 0 || window.onbeforeunload !== null
     if (next !== protectedPage) {

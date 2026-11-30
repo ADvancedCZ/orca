@@ -3,10 +3,11 @@ import { BROWSER_GUEST_PROTECTION_REPORT } from '../../../shared/browser/guest-l
 
 export function resumeOffscreenIdleClockOnProtectionReport(
   contents: WebContents,
-  resume: () => void
+  resume: () => void,
+  isCurrent: () => boolean
 ): void {
   const report = (_event: Electron.Event, channel: string): void => {
-    if (channel === BROWSER_GUEST_PROTECTION_REPORT) {
+    if (channel === BROWSER_GUEST_PROTECTION_REPORT && isCurrent()) {
       resume()
     }
   }
