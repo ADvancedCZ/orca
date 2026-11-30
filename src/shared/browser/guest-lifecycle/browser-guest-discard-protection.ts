@@ -8,6 +8,7 @@ export type BrowserGuestDiscardProtection = {
   reason:
     | 'clean'
     | 'edits'
+    | 'before-unload'
     | 'post'
     | 'audio'
     | 'frames'

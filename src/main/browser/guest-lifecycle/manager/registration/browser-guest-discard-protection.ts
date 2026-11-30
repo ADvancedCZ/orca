@@ -59,6 +59,9 @@ export function readBrowserGuestDiscardProtection(
   if (mayHaveChildFrames(guest)) {
     return result('unknown', 'frames')
   }
+  if (owner.beforeUnload && !owner.currentEdited) {
+    return result('protected', 'before-unload')
+  }
   if (owner.dirty) {
     return result('protected', 'edits')
   }

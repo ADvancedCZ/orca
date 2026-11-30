@@ -2,50 +2,85 @@
 export function installBrowserGuestBeforeUnloadProtection(
   report: (protectedPage: boolean) => void
 ): void {
-  let protectedPage = false
-  const protect = (): void => {
-    if (!protectedPage) {
-      protectedPage = true
-      report(true)
+  const listeners = new Map<EventListenerOrEventListenerObject, Set<boolean>>()
+  let protectedPage: boolean | undefined
+  const captureOf = (options?: boolean | AddEventListenerOptions): boolean =>
+    typeof options === 'boolean' ? options : options?.capture === true
+  const sync = (): void => {
+    const next = listeners.size > 0 || window.onbeforeunload !== null
+    if (next !== protectedPage) {
+      protectedPage = next
+      report(next)
     }
   }
-  const addEventListener = window.addEventListener.bind(window)
-  Object.defineProperty(window, 'addEventListener', {
-    configurable: true,
-    value: (
-      type: string,
-      listener: EventListenerOrEventListenerObject | null,
-      options?: boolean | AddEventListenerOptions
-    ): void => {
-      if (listener) {
-        if (type === 'beforeunload') {
-          protect()
-        }
-        addEventListener(type, listener, options)
-      }
-    },
-    writable: true
-  })
-  let prototype: object | null = window
-  while (prototype) {
-    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'onbeforeunload')
-    if (descriptor?.get && descriptor.set) {
-      Object.defineProperty(window, 'onbeforeunload', {
-        configurable: true,
-        enumerable: descriptor.enumerable ?? false,
-        get: () => descriptor.get?.call(window),
-        set: (listener) => {
-          descriptor.set?.call(window, listener)
-          if (listener) {
-            protect()
-          }
-        }
-      })
-      if (descriptor.get.call(window)) {
-        protect()
-      }
+  const add = EventTarget.prototype.addEventListener
+  const remove = EventTarget.prototype.removeEventListener
+  EventTarget.prototype.addEventListener = function (
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | AddEventListenerOptions
+  ): void {
+    add.call(this, type, listener, options)
+    const signal = typeof options === 'object' ? options?.signal : undefined
+    if (this !== window || type !== 'beforeunload' || !listener || signal?.aborted) {
       return
     }
-    prototype = Object.getPrototypeOf(prototype)
+    const captures = listeners.get(listener) ?? new Set<boolean>()
+    captures.add(captureOf(options))
+    listeners.set(listener, captures)
+    signal?.addEventListener(
+      'abort',
+      () => {
+        captures.delete(captureOf(options))
+        if (captures.size === 0) {
+          listeners.delete(listener)
+        }
+        sync()
+      },
+      { once: true }
+    )
+    sync()
   }
+  EventTarget.prototype.removeEventListener = function (
+    type: string,
+    listener: EventListenerOrEventListenerObject | null,
+    options?: boolean | EventListenerOptions
+  ): void {
+    remove.call(this, type, listener, options)
+    if (this !== window || type !== 'beforeunload' || !listener) {
+      return
+    }
+    const captures = listeners.get(listener)
+    captures?.delete(captureOf(options))
+    if (captures?.size === 0) {
+      listeners.delete(listener)
+    }
+    sync()
+  }
+  const wrapProperty = (prototype: object): void => {
+    const descriptor = Object.getOwnPropertyDescriptor(prototype, 'onbeforeunload')
+    if (!descriptor?.set || !descriptor.get) {
+      return
+    }
+    Object.defineProperty(prototype, 'onbeforeunload', {
+      configurable: descriptor.configurable,
+      enumerable: descriptor.enumerable,
+      get: descriptor.get,
+      set(value) {
+        descriptor.set?.call(this, value)
+        sync()
+      }
+    })
+  }
+  for (
+    let prototype: object | null = window;
+    prototype;
+    prototype = Object.getPrototypeOf(prototype)
+  ) {
+    wrapProperty(prototype)
+  }
+  for (const prototype of [HTMLElement.prototype, Document.prototype]) {
+    wrapProperty(prototype)
+  }
+  sync()
 }

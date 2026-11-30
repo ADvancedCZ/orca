@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { redactBrowserHistorySnapshot } from '../../../shared/browser/navigation/browser-history-redaction'
 import { redactBrowserMetadata } from '../../../shared/browser/browser-metadata-redaction'
 import { redactKagiSessionToken } from '../../../shared/browser/navigation/browser-url'
 import { BrowserWindow } from 'electron'
@@ -19,9 +18,11 @@ import {
 } from '../extensions/profile-sessions/browser-extension-page-start'
 import type { ServeBrowserPageState } from '../../runtime/browser/headless/serve-browser-tab-layout'
 import { followPublicationLeasesWithFrameRate } from './offscreen-page-frame-rate'
-import { mustKeepOffscreenPage, OffscreenPageIdleClock } from './offscreen-page-idle-freeing'
+import { OffscreenPageIdleClock } from './offscreen-page-idle-freeing'
 import { WEB_CONTENTS_MAX_LISTENERS_PER_EVENT } from '../../window/web-contents-listener-budget'
 import { loadOffscreenPageUrl } from './offscreen-page-load'
+import { resumeOffscreenIdleClockOnProtectionReport } from './offscreen-page-protection-resume'
+import { freeIdleOffscreenPage } from './offscreen-page-idle-release'
 
 // orca serve has no renderer for webviews; hidden offscreen BrowserWindows host its pages.
 // Headless Linux requires Xvfb; Electron --headless segfaults.
@@ -164,8 +165,24 @@ export class OffscreenBrowserBackend implements BrowserBackend {
     }
 
     if (worktreeId) {
-      const onIdle = (): void => this.freeIdlePage(browserPageId, worktreeId, win, onIdle)
+      const onIdle = (): void =>
+        freeIdleOffscreenPage({
+          browserPageId,
+          worktreeId,
+          win,
+          isCurrent: () => this.windowsByPageId.get(browserPageId) === win,
+          isSaved: this.options.isPageSaved,
+          browserManager: this.browserManager,
+          bridge: this.options.getAgentBrowserBridge?.() ?? null,
+          idleClock: this.idleClock,
+          onIdle,
+          freedPages: this.freedPages,
+          release: () => this.releasePage(browserPageId, 'guest-destroyed')
+        })
       this.idleClock.track(browserPageId, win.webContents, onIdle)
+      resumeOffscreenIdleClockOnProtectionReport(win.webContents, () =>
+        this.idleClock.restart(browserPageId, win.webContents, onIdle)
+      )
     }
 
     const freed = this.freedPages.get(browserPageId)
@@ -248,43 +265,6 @@ export class OffscreenBrowserBackend implements BrowserBackend {
       return
     }
     await this.releasePage(browserPageId, 'page-closed')
-  }
-
-  /** Frees an unused page's renderer; its saved tab stays listed and the next use restores it. */
-  private freeIdlePage(
-    browserPageId: string,
-    worktreeId: string,
-    win: BrowserWindow,
-    onIdle: () => void
-  ): void {
-    if (this.windowsByPageId.get(browserPageId) !== win || win.isDestroyed()) {
-      return
-    }
-    const isSaved = this.options.isPageSaved
-    if (
-      !isSaved?.({ browserPageId, worktreeId }) ||
-      mustKeepOffscreenPage(browserPageId, win.webContents, {
-        browserManager: this.browserManager,
-        bridge: this.options.getAgentBrowserBridge?.() ?? null
-      })
-    ) {
-      this.idleClock.restart(browserPageId, win.webContents, onIdle)
-      return
-    }
-    // Tabs closed while freed never come back through this backend; drop their history here.
-    for (const [pageId, page] of this.freedPages) {
-      if (!isSaved({ browserPageId: pageId, worktreeId: page.worktreeId })) {
-        this.freedPages.delete(pageId)
-      }
-    }
-    const history = win.webContents.navigationHistory
-    this.freedPages.set(browserPageId, {
-      worktreeId,
-      entries: redactBrowserHistorySnapshot(history.getAllEntries()),
-      index: history.getActiveIndex()
-    })
-    // Downloads outlive the page, as they do when its renderer dies.
-    void this.releasePage(browserPageId, 'guest-destroyed')
   }
 
   private async releasePage(

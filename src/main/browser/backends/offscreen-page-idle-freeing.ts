@@ -36,6 +36,10 @@ export function mustKeepOffscreenPage(
   )
 }
 
+export function isOffscreenPageBeforeUnloadProtected(contents: WebContents): boolean {
+  return readBrowserGuestDiscardAdmission(contents, true).reason === 'before-unload'
+}
+
 const SETTING_RECHECK_MS = 60 * 60_000
 
 /** Fires once a page has gone the idle time without a command, capture or viewer lease. */
