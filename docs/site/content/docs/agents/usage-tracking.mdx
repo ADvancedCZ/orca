@@ -4,7 +4,7 @@ title: Usage & rate-limit tracking
 
 Orca fetches usage for Claude Code, Codex, OpenCode Go, Kimi Code, MiniMax, Grok, Cursor, and GLM Coding Plan and surfaces it in the status bar, so you know how close you are to a rate limit before an agent stalls.
 
-Orca doesn't read Antigravity usage. agy supports outside clients only through ACP, so Orca doesn't run agy to read quota.
+Antigravity CLI can share quota from its terminal status line when you opt in.
 
 ## What's shown
 
@@ -15,6 +15,24 @@ Orca doesn't read Antigravity usage. agy supports outside clients only through A
 ## How it works
 
 Orca asks each provider for your usage over the network, using the login that agent already has or a key or session cookie you add in Orca Settings.
+
+### Antigravity terminal quota
+
+With agent status hooks enabled, launch Antigravity CLI in an Orca terminal. Add this key to your existing `~/.gemini/antigravity-cli/settings.json` on the machine running the CLI:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "orca antigravity-statusline",
+    "stack_with_default": true
+  }
+}
+```
+
+Use the terminal and CLI from the build that provides this feature. In a Windows development checkout, run `pnpm build:cli` and use `node "D:/path/to/orca/out/cli/index.js" antigravity-statusline` as the command, substituting your checkout path. If you already have a custom status line, keep its command. Its script can pipe a copy of its original JSON input into the Orca command while continuing to print its usual output.
+
+When the terminal reports quota, the Usage panel shows the account, the remaining fraction or amount for each reported bucket, and any reset time. The command also works on Windows. It silently forwards quota to the Orca host that owns the terminal. The feed is idle between reports and only covers CLI terminal sessions. To stop sharing, remove the status line addition or restore your previous command. See [Google's status line configuration](https://antigravity.google/docs/cli/statusline/).
 
 ### Claude usage polling
 
@@ -39,7 +57,9 @@ The status bar always reflects the _active_ account. Other configured accounts a
 
 ## Usage roster
 
-Click the usage segment in the status bar to open the **Usage** popover. It lists every tracked provider (icon · name · plan · soonest reset · per-window bars), sorted so the tightest limit is first. Use the header refresh control to fetch usage again.
+Click the usage segment in the status bar to open the **Usage** popover. Its agent list follows **Settings → Agents**. An enabled agent can appear before its first reading. The individual status-bar switches control the meters visible while the popover is closed.
+
+For Devin, the popover totals credits and ACUs reported by measured sessions in the host's local Devin database. Use `/usage` in Devin for the daily and weekly account limits available on your plan.
 
 - **Detailed** — full bars, labels, and percentages for every window
 - **Compact** — only the tightest window per provider

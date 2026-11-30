@@ -5558,6 +5558,17 @@
             "gotIt": "知道了"
           },
           "UsageRosterPanel": {
+            "enabledAgents": "已启用的代理",
+            "noEnabledAgents": "尚未启用任何代理",
+            "antigravityWaiting": "等待 CLI 状态栏上报配额",
+            "antigravitySetup": "在 Antigravity CLI 的状态栏中配置 orca antigravity-statusline，再到已启用代理钩子的 Orca 终端中使用 CLI。",
+            "antigravitySource": "{{account}} · CLI 上报于 {{time}}",
+            "amountRemaining": "剩余 {{amount}}",
+            "resetDate": "重置时间 {{time}}",
+            "devinCredits": "{{amount}} 点数",
+            "devinAcus": "{{amount}} ACU",
+            "devinSessions": "此主机已计量的会话共 {{sessions}} 个 · 更新于 {{time}}",
+            "devinEmpty": "这台主机暂无已计量的会话。在 Devin 中输入 /usage 可查看账号用量。",
             "wslUsageNotShown": "WSL 使用量暂不显示",
             "title": "使用量",
             "openDetails": "查看使用详情",
@@ -5730,11 +5741,6 @@
           "UsageDisplayToggle": {
             "showRemaining": "显示剩余用量",
             "showUsed": "显示已用用量"
-          },
-          "AntigravityUsageNoticeRow": {
-            "notShownCompact": "不显示",
-            "notShown": "按 Google 的指引不显示",
-            "why": "为遵循 Google 的指引，Orca 不会读取 Antigravity 的实时配额。用完时仍会显示通知。"
           }
         }
       },

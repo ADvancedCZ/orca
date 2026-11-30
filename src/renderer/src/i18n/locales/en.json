@@ -6390,6 +6390,17 @@
             "gotIt": "Got it"
           },
           "UsageRosterPanel": {
+            "enabledAgents": "enabled agents",
+            "noEnabledAgents": "No agents enabled",
+            "antigravityWaiting": "Waiting for a CLI status line reading",
+            "antigravitySetup": "Configure the Antigravity CLI status line to run orca antigravity-statusline, then use the CLI in an Orca terminal with agent hooks enabled.",
+            "antigravitySource": "{{account}} · CLI reading {{time}}",
+            "amountRemaining": "{{amount}} remaining",
+            "resetDate": "Reset {{time}}",
+            "devinCredits": "{{amount}} credits",
+            "devinAcus": "{{amount}} ACUs",
+            "devinSessions": "Metered sessions on this host: {{sessions}} · Updated {{time}}",
+            "devinEmpty": "No session usage reading from this host. Open /usage in Devin to view account usage.",
             "wslUsageNotShown": "WSL usage isn't shown yet",
             "title": "Usage",
             "openDetails": "Open usage details",
@@ -6579,11 +6590,6 @@
           "UsageDisplayToggle": {
             "showRemaining": "Show remaining usage",
             "showUsed": "Show used usage"
-          },
-          "AntigravityUsageNoticeRow": {
-            "notShownCompact": "Not shown",
-            "notShown": "Not shown, per Google's guidance",
-            "why": "To follow Google's guidance, Orca doesn't read Antigravity's live quota. You'll still see a notice when you run out."
           }
         }
       },

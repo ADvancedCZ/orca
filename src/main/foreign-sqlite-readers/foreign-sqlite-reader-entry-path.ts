@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -18,14 +17,6 @@ function foreignSqliteReaderEntryCandidates(runtimeDir: string): [string, string
   ]
 }
 
-export function findForeignSqliteReaderEntry(
-  runtimeDir: string,
-  pathExists: (path: string) => boolean = existsSync
-): string {
-  const [adjacent, parent] = foreignSqliteReaderEntryCandidates(runtimeDir)
-  return pathExists(adjacent) || !pathExists(parent) ? adjacent : parent
-}
-
 /** The entry that exists, found off the main thread; null when the bundle is missing. */
 export async function locateForeignSqliteReaderEntry(runtimeDir: string): Promise<string | null> {
   for (const candidate of foreignSqliteReaderEntryCandidates(runtimeDir)) {
@@ -41,12 +32,11 @@ export async function locateForeignSqliteReaderEntry(runtimeDir: string): Promis
   return null
 }
 
-export function resolveForeignSqliteReaderEntryPath(
-  layout: WorkerEntryLayout,
-  pathExists: (path: string) => boolean = existsSync
-): string {
+export async function resolveForeignSqliteReaderEntryPath(
+  layout: WorkerEntryLayout
+): Promise<string | null> {
   if (layout.isPackaged && layout.resourcesPath) {
     return resolveWorkerThreadEntryPath(layout, FOREIGN_SQLITE_READER_ENTRY_FILENAME)
   }
-  return findForeignSqliteReaderEntry(layout.moduleDir, pathExists)
+  return locateForeignSqliteReaderEntry(layout.moduleDir)
 }

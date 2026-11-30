@@ -1,4 +1,5 @@
 import type { BrowserWindow } from 'electron'
+import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import { hasMiniMaxSessionCookie } from '../../minimax/minimax-cookie-store'
 import { hasMiniMaxApiKey } from '../../minimax/minimax-api-key-store'
 import { hasZcodePlanApiKey } from '../../zcode/zcode-plan-api-key-store'
@@ -25,10 +26,52 @@ import {
 } from '../../claude-accounts/selection/runtime-selection'
 import type { InactiveClaudeAccount } from '../providers/claude/claude-managed-account-usage'
 import type { RateLimitState } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
+import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import type { NetworkProxySettings } from '../../../shared/network/network-proxy'
+
+function matchesAntigravityLogin(reading: AntigravityUsageReading): boolean {
+  const selected = AGY_HOST_SELECTION.current()
+  return (
+    !selected || AGY_HOST_SELECTION.email(selected)?.toLowerCase() === reading.email.toLowerCase()
+  )
+}
 
 export class RateLimitService extends RateLimitServiceTargetUsageRead {
   private lastOwnerReturnAt = Number.NEGATIVE_INFINITY
+  private disabledTuiAgents: RateLimitState['disabledTuiAgents']
+  private antigravityUsage: AntigravityUsageReading | null = null
+
+  setAntigravityUsage(reading: AntigravityUsageReading | null): void {
+    const previous = this.antigravityUsage
+    if (
+      reading === previous ||
+      (reading &&
+        (this.disabledTuiAgents?.includes('antigravity') || !matchesAntigravityLogin(reading)))
+    ) {
+      return
+    }
+    if (reading && previous && reading.email === previous.email) {
+      if (reading.updatedAt < previous.updatedAt) {
+        return
+      }
+      if (
+        reading.updatedAt - previous.updatedAt < 60_000 &&
+        JSON.stringify(reading.buckets) === JSON.stringify(previous.buckets)
+      ) {
+        return
+      }
+    }
+    this.antigravityUsage = reading
+    this.pushToRenderer()
+  }
+
+  setDisabledTuiAgents(agents: NonNullable<RateLimitState['disabledTuiAgents']>): void {
+    this.disabledTuiAgents = agents
+    if (agents.includes('antigravity')) {
+      this.antigravityUsage = null
+    }
+    this.pushToRenderer()
+  }
 
   refreshOnOwnerReturn(): Promise<void> {
     const now = Date.now()
@@ -193,12 +236,31 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
   }
 
   async getState(): Promise<RateLimitState> {
-    const [minimaxCookieConfigured, minimaxApiKeyConfigured, zcodePlanApiKeyConfigured] =
-      await Promise.all([hasMiniMaxSessionCookie(), hasMiniMaxApiKey(), hasZcodePlanApiKey()])
+    const [
+      minimaxCookieConfigured,
+      minimaxApiKeyConfigured,
+      zcodePlanApiKeyConfigured,
+      devinUsage
+    ] = await Promise.all([
+      hasMiniMaxSessionCookie(),
+      hasMiniMaxApiKey(),
+      hasZcodePlanApiKey(),
+      this.disabledTuiAgents && !this.disabledTuiAgents.includes('devin')
+        ? import('../providers/devin/devin-usage-fetcher').then(({ fetchDevinUsage }) =>
+            fetchDevinUsage()
+          )
+        : null
+    ])
     this.pruneInactiveClaudeState()
     this.pruneInactiveCodexState()
     return {
       ...this.state,
+      disabledTuiAgents: this.disabledTuiAgents,
+      devinUsage: this.disabledTuiAgents?.includes('devin') ? null : devinUsage,
+      antigravityUsage:
+        this.antigravityUsage && matchesAntigravityLogin(this.antigravityUsage)
+          ? this.antigravityUsage
+          : null,
       // Filesystem-stored cookie presence keeps MiniMax visible across renderer reloads.
       minimaxCookieConfigured,
       minimaxApiKeyConfigured,

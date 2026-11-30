@@ -1,0 +1,88 @@
+import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
+import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
+import { filterEnabledTuiAgents } from '../../../../../shared/agent-launch/catalog/tui-agent-selection'
+import type {
+  ProviderRateLimits,
+  RateLimitState
+} from '../../../../../shared/agent-usage/rate-limits/rate-limit-types'
+import type { StatusBarItem } from '../../../../../shared/ui-chrome/ui-chrome-types'
+import { isStatusBarItemAvailable } from './status-bar-agent-gating'
+import {
+  getVisibleUsageProvider,
+  type UsageProviderSettings
+} from './status-bar-provider-visibility'
+import { isOwnerNotSetUpPlaceholder } from '../usage/owner-usage-rate-limits'
+
+const PROVIDERS = [
+  'claude',
+  'codex',
+  'opencode-go',
+  'kimi',
+  'minimax',
+  'grok',
+  'cursor',
+  'zcode',
+  'muse'
+] as const
+
+export function enabledAgentUsageRoster(
+  rateLimits: RateLimitState,
+  settings: Partial<UsageProviderSettings>,
+  disabled: readonly TuiAgent[] | undefined,
+  statusBarItems: readonly StatusBarItem[],
+  detectedAgentIds: TuiAgent[] | null
+) {
+  // An older remote host cannot tell the viewer which agents are enabled there.
+  const enabled =
+    disabled === undefined
+      ? null
+      : filterEnabledTuiAgents(
+          getAgentCatalog().map((agent) => agent.id),
+          disabled
+        )
+  const chips: ProviderRateLimits[] = []
+  const panelProviders: ProviderRateLimits[] = []
+  const meteredAgents = new Set<TuiAgent>()
+  const agentLabels = new Map<ProviderRateLimits['provider'], TuiAgent>()
+  for (const provider of PROVIDERS) {
+    // MiniMax is a standalone billing plan. OpenCode Go can be used by either OpenCode CLI.
+    const agent =
+      provider === 'minimax'
+        ? null
+        : provider === 'opencode-go'
+          ? (enabled?.find((id) => id === 'opencode' || id === 'opencode2') ?? 'opencode')
+          : provider
+    if (enabled && agent && !enabled.includes(agent)) {
+      continue
+    }
+    const snapshot = rateLimits[provider === 'opencode-go' ? 'opencodeGo' : provider]
+    const visible = getVisibleUsageProvider(provider, snapshot, settings)
+    const available =
+      (provider === 'zcode' && rateLimits.zcodePlanApiKeyConfigured) ||
+      isStatusBarItemAvailable(provider, detectedAgentIds)
+    if (visible && available && statusBarItems.includes(provider)) {
+      chips.push(visible)
+    }
+    const panelSnapshot = visible ?? snapshot
+    if (enabled && agent && panelSnapshot) {
+      panelProviders.push(panelSnapshot)
+      meteredAgents.add(agent)
+      agentLabels.set(provider, agent)
+    }
+  }
+  chips.sort(
+    (a, b) => Number(isOwnerNotSetUpPlaceholder(a)) - Number(isOwnerNotSetUpPlaceholder(b))
+  )
+  const otherAgents = enabled?.filter((agent) => !meteredAgents.has(agent)) ?? []
+  const hasObservedReading = (agent: TuiAgent) =>
+    (agent === 'devin' && !!rateLimits.devinUsage) ||
+    (agent === 'antigravity' && !!rateLimits.antigravityUsage)
+  otherAgents.sort((a, b) => Number(hasObservedReading(b)) - Number(hasObservedReading(a)))
+  return {
+    chips,
+    panelProviders: enabled ? panelProviders : chips,
+    agentLabels,
+    otherAgents,
+    hasOwnerRoster: enabled !== null
+  }
+}

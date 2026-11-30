@@ -16,6 +16,7 @@ import { resolveInactiveCodexAccounts } from '../../rate-limits/inactive-codex-a
 import { normalizeClaudeRuntimeSelection } from '../../claude-accounts/selection/runtime-selection'
 import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../shared/agent-accounts/host-system-default-usage'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
+import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 
@@ -32,11 +33,13 @@ export function createProviderAccountServices(
   options: {
     codexAccountLifecycle?: ConstructorParameters<typeof CodexAccountService>[3]
     setClaudeStatusLineListener: (listener: (event: ClaudeStatusLineRateLimits) => void) => void
+    setAntigravityStatusLineListener: (listener: (event: AntigravityUsageReading) => void) => void
   }
 ): ProviderAccountServices {
   const agentView = getClaudeAgentViewService()
   void agentView.reconcile(store.getSettings())
   const rateLimits = new RateLimitService()
+  rateLimits.setDisabledTuiAgents(store.getSettings().disabledTuiAgents)
   const codexRuntimeHome = new CodexRuntimeHomeService(store)
   const codexAccounts = new CodexAccountService(
     store,
@@ -59,6 +62,7 @@ export function createProviderAccountServices(
   // agy's saved accounts swap its one login, which a chat's running agy keeps: same as above, and
   // a chat still running a turn on the previous account says so.
   AGY_HOST_SELECTION.onChanged((committed) => {
+    rateLimits.setAntigravityUsage(null)
     void import('../../native-chat/agent-session-wire/host/structured-agent-session-saved-account-switch')
       .then(({ moveChatsToSelectedAccount }) =>
         moveChatsToSelectedAccount(
@@ -99,6 +103,9 @@ export function createProviderAccountServices(
     store.getSettings()
   )
   store.onSettingsChanged((updates, settings) => {
+    if (updates.disabledTuiAgents !== undefined) {
+      rateLimits.setDisabledTuiAgents(settings.disabledTuiAgents)
+    }
     void agentView.reconcile(settings)
     if (updates.claudeOAuthUsageEnabled === false) {
       rateLimits.discardClaudeOAuthUsage()
@@ -158,6 +165,7 @@ export function createProviderAccountServices(
   options.setClaudeStatusLineListener((event) => {
     rateLimits.ingestLiveClaudeRateLimits(event)
   })
+  options.setAntigravityStatusLineListener((reading) => rateLimits.setAntigravityUsage(reading))
   rateLimits.setOpenCodeGoConfigResolver(
     () => {
       const settings = store.getSettings()

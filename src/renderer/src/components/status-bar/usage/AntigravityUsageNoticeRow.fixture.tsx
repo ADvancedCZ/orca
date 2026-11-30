@@ -42,11 +42,13 @@ const noop = (): void => {}
 function Harness({
   mode,
   width,
-  atRightEdge
+  atRightEdge,
+  measured = false
 }: {
   mode: StatusBarUsageMode
   width: number
   atRightEdge: boolean
+  measured?: boolean
 }) {
   return (
     <div
@@ -64,8 +66,28 @@ function Harness({
           style={{ maxWidth: width - 24 }}
         >
           <UsageRosterPanel
-            providers={PROVIDERS}
-            showAntigravityNotice
+            providers={measured ? [] : PROVIDERS}
+            otherAgents={measured ? ['antigravity', 'devin', 'pi'] : ['antigravity']}
+            hasOwnerRoster
+            antigravityUsage={
+              measured
+                ? {
+                    email: 'alex@example.com',
+                    updatedAt: NOW,
+                    buckets: [
+                      {
+                        name: 'Gemini Pro',
+                        remainingFraction: 0.73,
+                        remainingAmount: null,
+                        resetsAt: NOW + 120 * MIN
+                      }
+                    ]
+                  }
+                : null
+            }
+            devinUsage={
+              measured ? { sessionCount: 14, credits: 32.75, acus: 0.5, updatedAt: NOW } : null
+            }
             display="used"
             statusBarUsageMode={mode}
             onStatusBarUsageModeChange={noop}
@@ -120,6 +142,11 @@ function fixture(mode: StatusBarUsageMode, width: number, focusInfo = false, atR
 }
 
 export const detailed = fixture('verbose', 480)
+export const enabledReadings = defineFixture({
+  width: 480,
+  store: { usagePercentageDisplay: 'used', statusBarUsageMode: 'verbose' },
+  render: () => <Harness mode="verbose" width={480} atRightEdge={false} measured />
+})
 export const compact = fixture('compact', 480)
 export const detailedNarrow = fixture('verbose', 324)
 export const compactNarrow = fixture('compact', 324)

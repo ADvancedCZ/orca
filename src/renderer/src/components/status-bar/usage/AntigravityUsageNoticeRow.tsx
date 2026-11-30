@@ -7,7 +7,6 @@ import { useTranslate } from '@/i18n/use-translate'
 import { getAgentLabel } from '@/lib/agent-catalog/agent-catalog'
 import type { StatusBarUsageMode } from '../../../../../shared/status-bar/status-bar-usage-mode'
 
-/** Antigravity's usage-menu row: Orca no longer reads its quota, so it says so instead of a meter. */
 export function AntigravityUsageNoticeRow({
   mode
 }: {
@@ -18,10 +17,10 @@ export function AntigravityUsageNoticeRow({
   const noteId = useId()
   const compact = mode === 'compact'
   const note = compact
-    ? t('auto.components.status.bar.AntigravityUsageNoticeRow.notShownCompact', 'Not shown')
+    ? t('auto.components.status.bar.UsageRosterPanel.noUsageData', 'No usage data')
     : t(
-        'auto.components.status.bar.AntigravityUsageNoticeRow.notShown',
-        "Not shown, per Google's guidance"
+        'auto.components.status.bar.UsageRosterPanel.antigravityWaiting',
+        'Waiting for a CLI status line reading'
       )
   const info = (
     <Tooltip>
@@ -46,8 +45,8 @@ export function AntigravityUsageNoticeRow({
         className="max-w-60"
       >
         {t(
-          'auto.components.status.bar.AntigravityUsageNoticeRow.why',
-          "To follow Google's guidance, Orca doesn't read Antigravity's live quota. You'll still see a notice when you run out."
+          'auto.components.status.bar.UsageRosterPanel.antigravitySetup',
+          'Configure the Antigravity CLI status line to run orca antigravity-statusline, then use the CLI in an Orca terminal with agent hooks enabled.'
         )}
       </TooltipContent>
     </Tooltip>

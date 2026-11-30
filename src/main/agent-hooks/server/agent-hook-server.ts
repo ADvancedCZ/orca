@@ -1,4 +1,5 @@
 import type { ClaudePermissionHolds } from './claude-permission-hook-hold'
+import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import { isLocalHookConnectionId } from '../../../shared/agent-hook-listener/transport/wsl-hook-relay-contract'
 import { clearAllListenerCaches } from '../../../shared/agent-hook-listener/listener-state'
 import { normalizeHookPayload } from '../../../shared/agent-hook-listener/normalization/normalize-hook-payload'
@@ -29,6 +30,12 @@ export class AgentHookServer extends AgentHookServerLifecycle {
     }
   >()
   private readonly claudeContinuations = new ClaudeSessionContinuationTracker()
+
+  setAntigravityStatusLineListener(
+    listener: ((reading: AntigravityUsageReading) => void) | null
+  ): void {
+    this.onAntigravityStatusLine = listener
+  }
 
   /** The runtime that answers workers' Claude PermissionRequests; null passes them all. */
   setClaudePermissionHolds(holds: ClaudePermissionHolds | null): void {

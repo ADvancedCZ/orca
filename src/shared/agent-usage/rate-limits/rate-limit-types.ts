@@ -1,3 +1,7 @@
+import type { TuiAgent } from '../../agent-launch/catalog/tui-agent'
+import type { AntigravityUsageReading } from './antigravity-usage'
+import type { DevinUsageReading } from './devin-usage'
+
 export type RateLimitWindow = {
   /** Percentage of the window consumed (0–100). */
   usedPercent: number
@@ -177,6 +181,10 @@ export type CursorAccountStatus = {
 }
 
 export type RateLimitState = {
+  /** Omitted by hosts that predate the enabled-agent roster. */
+  disabledTuiAgents?: readonly TuiAgent[]
+  antigravityUsage?: AntigravityUsageReading | null
+  devinUsage?: DevinUsageReading | null
   claude: ProviderRateLimits | null
   codex: ProviderRateLimits | null
   opencodeGo: ProviderRateLimits | null
