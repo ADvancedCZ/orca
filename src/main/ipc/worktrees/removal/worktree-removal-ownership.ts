@@ -12,9 +12,16 @@ import type { Repo } from '../../../../shared/repository/repo-types'
 import { hasWorktreeRemovalRepoOwnerOnOtherHost } from '../../../workspaces/removal/worktree-removal-repo-owner'
 import { getRepoIdFromWorktreeId } from '../../../../shared/worktree/id'
 import { agentHookServer } from '../../../agent-hooks/server/agent-hook-server'
-import { removeWorktreeMetaRow } from '../../../persistence/host-qualified-worktree-meta'
+import {
+  readWorktreeMetaForHost,
+  removeWorktreeMetaRow
+} from '../../../persistence/host-qualified-worktree-meta'
 import { pruneWorktreePRRefreshAliases } from '../../../github/pull-requests/refresh/pr-refresh-coordinator'
 import { dropOrcaCreatedAgentTrustForRemovedWorktree } from '../../../runtime/workspaces/removal/worktree-removal-agent-trust-cleanup'
+import {
+  buildDeletedWorkspaceTranscriptTarget,
+  scheduleDeletedWorkspaceAgentTranscriptsDeletion
+} from '../../../workspaces/cleanup/chat-history/deleted-workspace-agent-transcripts'
 import {
   dropRemovedWorktreeProcessState,
   pruneRemovedWorktreeSnapshots
@@ -83,14 +90,22 @@ export function removeWorktreeMetadataAndTransientState(
   // Why: forget and folder removal keep the directory on disk, so only checkout deletes drop trust.
   options: { dropAgentTrust?: boolean } = {}
 ): Promise<void> {
-  const persistedHostId = store.getWorktreeMeta(worktreeId)?.hostId
+  const persistedMeta = hostId
+    ? readWorktreeMetaForHost(store, worktreeId, hostId)
+    : store.getWorktreeMeta(worktreeId)
+  const persistedHostId = persistedMeta?.hostId ?? store.getWorktreeMeta(worktreeId)?.hostId
   const repoId = getRepoIdFromWorktreeId(worktreeId)
   const worktreeOwnedByOtherHost = Boolean(hostId && persistedHostId && persistedHostId !== hostId)
   const preservesSameIdOwner =
     worktreeOwnedByOtherHost ||
     Boolean(hostId && hasWorktreeRemovalRepoOwnerOnOtherHost(store, repoId, hostId))
+  const deletedTranscriptTarget =
+    options.dropAgentTrust && !worktreeOwnedByOtherHost
+      ? buildDeletedWorkspaceTranscriptTarget(worktreeId, persistedMeta, hostId ?? persistedHostId)
+      : null
   // Path-derived IDs are reusable; retire old process state before a new workspace can inherit it.
   removeWorktreeMetaRow(store, worktreeId, hostId)
+  scheduleDeletedWorkspaceAgentTranscriptsDeletion(store, deletedTranscriptTarget)
   // Status retirement is host/pane-scoped, even when another owner keeps the same workspace ID.
   agentHookServer.dropStatusEntriesForRemovedWorktree(worktreeId, hostId ?? persistedHostId)
   // Why: trust is keyed by this path in local files; another host's repo copy doesn't use it.

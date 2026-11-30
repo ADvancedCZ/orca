@@ -28,6 +28,10 @@ import {
 import { invalidateAuthorizedRootsCacheForRepo } from '../../ipc/worktrees/removal/registered-worktree-roots-scoped-invalidation'
 import { dropOrcaCreatedAgentTrustForRemovedWorktree } from './removal/worktree-removal-agent-trust-cleanup'
 import {
+  buildDeletedWorkspaceTranscriptTarget,
+  scheduleDeletedWorkspaceAgentTranscriptsDeletion
+} from '../../workspaces/cleanup/chat-history/deleted-workspace-agent-transcripts'
+import {
   resumeInterruptedWorktreeRemovals,
   retryFailedWorktreeRemoval,
   waitForPendingWorktreeRemoval
@@ -180,7 +184,10 @@ export abstract class OrcaRuntimeWithResolveWorktreeRemovalTarget extends Runtim
     options: { dropAgentTrust?: boolean; keepArchivedMeta?: boolean } = {}
   ): Promise<void> {
     // Purge history/caches before path-derived ids can name a recreated workspace.
-    const persistedHostId = store.getWorktreeMeta(worktreeId)?.hostId
+    const persistedMeta = hostId
+      ? readWorktreeMetaForHost(store, worktreeId, hostId)
+      : store.getWorktreeMeta(worktreeId)
+    const persistedHostId = persistedMeta?.hostId ?? store.getWorktreeMeta(worktreeId)?.hostId
     const repoId = splitWorktreeId(worktreeId)?.repoId
     const worktreeOwnedByOtherHost = Boolean(
       hostId && persistedHostId && persistedHostId !== hostId
@@ -188,10 +195,19 @@ export abstract class OrcaRuntimeWithResolveWorktreeRemovalTarget extends Runtim
     const preservesSameIdOwner =
       worktreeOwnedByOtherHost ||
       Boolean(hostId && repoId && hasWorktreeRemovalRepoOwnerOnOtherHost(store, repoId, hostId))
+    const deletedTranscriptTarget =
+      options.dropAgentTrust && !options.keepArchivedMeta && !worktreeOwnedByOtherHost
+        ? buildDeletedWorkspaceTranscriptTarget(
+            worktreeId,
+            persistedMeta,
+            hostId ?? persistedHostId
+          )
+        : null
     const acceptedRendererSnapshot = this.acceptedRendererMobileSnapshotByWorktree.get(worktreeId)
     const storedSnapshot = this.mobileSessionTabsByWorktree.get(worktreeId)
     if (!options.keepArchivedMeta) {
       removeWorktreeMetaRow(store, worktreeId, hostId)
+      scheduleDeletedWorkspaceAgentTranscriptsDeletion(store, deletedTranscriptTarget)
     }
     // Retire only this host's panes even when a same-id owner survives.
     this.dropAgentStatusForRemovedWorktreeFn?.(worktreeId, hostId ?? persistedHostId)

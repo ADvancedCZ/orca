@@ -41,15 +41,12 @@ export class ChatHistorySweepSchedule {
     signal.addEventListener('abort', () => this.leaveSkipped([]), { once: true })
   }
 
-  /** Which parts are on: turning on another part sweeps again, even while one already was. */
-  enabledParts(): ReadonlySet<'orca-chats' | 'transcripts'> {
+  /** Which background-swept parts are on: agent transcripts are deleted with their workspace, not on a background sweep. */
+  enabledParts(): ReadonlySet<'orca-chats'> {
     const settings = this.store.getSettings()
-    const parts = new Set<'orca-chats' | 'transcripts'>()
+    const parts = new Set<'orca-chats'>()
     if (settings.deleteOrcaChatsWithWorkspace === true) {
       parts.add('orca-chats')
-    }
-    if (settings.deleteAgentTranscriptsWithWorkspace === true) {
-      parts.add('transcripts')
     }
     return parts
   }
@@ -87,13 +84,14 @@ export class ChatHistorySweepSchedule {
       const started = performance.now()
       const { transcripts, orcaChats } = await deleteChatHistoryOfDeletedWorkspaces(
         this.store,
-        signal
+        signal,
+        { includeTranscripts: false }
       )
       this.lastSweptAt = now
       reportDeletedChatsSweep({
         trigger,
         orcaChatsOn: settings.deleteOrcaChatsWithWorkspace === true,
-        transcriptsOn: settings.deleteAgentTranscriptsWithWorkspace === true,
+        transcriptsOn: false,
         orcaChats,
         transcripts,
         elapsedMs: performance.now() - started
@@ -186,12 +184,12 @@ export class ChatHistorySweepSchedule {
       const { transcripts, orcaChats } = await deleteChatHistoryOfDeletedWorkspaces(
         this.store,
         this.signal,
-        ids
+        { onlyOrcaChats: ids, includeTranscripts: false }
       )
       reportDeletedChatsSweep({
         trigger: 'retry',
         orcaChatsOn: true,
-        transcriptsOn: settings.deleteAgentTranscriptsWithWorkspace === true,
+        transcriptsOn: false,
         orcaChats,
         transcripts,
         elapsedMs: performance.now() - started

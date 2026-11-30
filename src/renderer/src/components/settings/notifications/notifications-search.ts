@@ -237,6 +237,20 @@ export const getNotificationsPaneSearchEntries = createLocalizedCatalog(() => [
   },
   {
     title: translate(
+      'settings.notifications.perfNotices.codexHistory.label',
+      'Large Codex history'
+    ),
+    description: translate(
+      'settings.notifications.perfNotices.codexHistory.description',
+      'Suggest deleting agent history with its workspace when Codex history takes up a lot of space.'
+    ),
+    keywords: [
+      ...translateSearchKeyword('settings.notifications.perfNotices.search.codex', 'codex'),
+      ...translateSearchKeyword('settings.notifications.perfNotices.search.history', 'history')
+    ]
+  },
+  {
+    title: translate(
       'auto.components.settings.notifications.search.55ecae5b7e',
       'Send test notification'
     ),

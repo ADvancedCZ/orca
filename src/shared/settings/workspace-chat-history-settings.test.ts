@@ -30,3 +30,31 @@ it('keeps the parts a whole-settings write names, and follows an older client’
   )
   expect(chatHistoryDeletionUpdates(orcaOnly, {})).toEqual({})
 })
+
+it('never re-enables transcript deletion across downgrade -> enable -> disable -> upgrade round trips', () => {
+  // New build turns transcript deletion on (both parts true, legacy mirror true).
+  const enabledOnNew = chatHistoryDeletionUpdates(orcaOnly, {
+    deleteAgentTranscriptsWithWorkspace: true
+  })
+  expect(enabledOnNew).toEqual(both)
+
+  // Downgraded build toggles the combined switch on, then off (leaving only the combined write).
+  const reEnabledOnOld = chatHistoryDeletionUpdates(enabledOnNew, {
+    deleteChatHistoryWithWorkspace: true
+  })
+  const disabledOnOld = chatHistoryDeletionUpdates(reEnabledOnOld, {
+    deleteChatHistoryWithWorkspace: false
+  })
+  expect(disabledOnOld).toEqual({
+    deleteOrcaChatsWithWorkspace: false,
+    deleteAgentTranscriptsWithWorkspace: false,
+    deleteChatHistoryWithWorkspace: false
+  })
+
+  // Upgrading back and writing the settings through keeps deletion off.
+  expect(chatHistoryDeletionUpdates(disabledOnOld, disabledOnOld)).toEqual({
+    deleteOrcaChatsWithWorkspace: false,
+    deleteAgentTranscriptsWithWorkspace: false,
+    deleteChatHistoryWithWorkspace: false
+  })
+})

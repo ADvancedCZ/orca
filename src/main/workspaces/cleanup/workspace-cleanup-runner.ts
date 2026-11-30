@@ -39,6 +39,8 @@ import {
 } from './workspace-cleanup-run-history'
 import { listEnabledWorkspaceCleanupRules } from './workspace-cleanup-enabled-rules'
 import { ChatHistorySweepSchedule } from './chat-history/chat-history-sweep-schedule'
+import { backfillDeletedWorkspaceAgentTranscripts } from './chat-history/deleted-workspace-agent-transcripts'
+import type { ChatHistorySweepResult } from './chat-history/deleted-workspace-chat-history'
 
 // Let the window restore its terminals and session drafts before the first evidence read.
 const STARTUP_DELAY_MS = 2 * 60 * 1000
@@ -92,7 +94,6 @@ export class WorkspaceCleanupRunner {
           event.type === 'reposChanged' ||
           (event.type === 'settingsChanged' &&
             (event.keys.includes('workspaceCleanupPolicy') ||
-              event.keys.includes('deleteAgentTranscriptsWithWorkspace') ||
               event.keys.includes('deleteOrcaChatsWithWorkspace')))
         ) {
           this.noteRulesChanged()
@@ -124,6 +125,13 @@ export class WorkspaceCleanupRunner {
     trigger: Extract<WorkspaceCleanupRunTrigger, 'run-now' | 'cli'>
   ): Promise<WorkspaceCleanupRun> {
     return this.current ?? this.track(this.execute(trigger))
+  }
+
+  /** One-shot backfill of Claude Code and Codex transcripts from already-deleted workspaces, run only on explicit consent. */
+  backfillAgentTranscripts(): Promise<ChatHistorySweepResult> {
+    return backfillDeletedWorkspaceAgentTranscripts(this.deps.store, this.abort.signal, (run) =>
+      this.record(run)
+    )
   }
 
   /** What a run would do now, removing nothing; `rules` previews other global rules. */
@@ -269,13 +277,11 @@ export class WorkspaceCleanupRunner {
 
   private async readSizes(): Promise<Map<string, number>> {
     const analysis = await readWorkspaceSpaceAnalysisSnapshot(this.deps.historyDirectory)
-    const sizes = new Map<string, number>()
-    for (const row of analysis?.worktrees ?? []) {
-      if (row.status === 'ok') {
-        sizes.set(row.worktreeId, row.sizeBytes)
-      }
-    }
-    return sizes
+    return new Map(
+      (analysis?.worktrees ?? [])
+        .filter((row) => row.status === 'ok')
+        .map((row) => [row.worktreeId, row.sizeBytes])
+    )
   }
 
   private async execute(trigger: WorkspaceCleanupRunTrigger): Promise<WorkspaceCleanupRun> {
@@ -326,11 +332,9 @@ export class WorkspaceCleanupRunner {
   }
 
   private async record(run: WorkspaceCleanupRun): Promise<void> {
-    try {
-      await appendWorkspaceCleanupRun(this.deps.historyDirectory, run)
-    } catch (error) {
+    await appendWorkspaceCleanupRun(this.deps.historyDirectory, run).catch((error) => {
       console.error('[workspace-cleanup] Could not save the run report', error)
-    }
+    })
     const { rows: _rows, ...summary } = run
     this.deps.runtime.notifyWorkspaceCleanupRunFinished(summary)
   }

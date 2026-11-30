@@ -133,9 +133,17 @@ async function measure(
 
 const reader = createCodexHistoryDiskUsageReader(REUSE_MS)
 
+let generation = 0
+
 /** Orca deleted rollouts: the next read walks again. */
 export function forgetCodexHistoryDiskUsage(): void {
+  generation += 1
   reader.forget()
+}
+
+/** Advances whenever Orca deletes rollouts, so readings kept elsewhere know they're stale. */
+export function codexHistoryDiskUsageGeneration(): number {
+  return generation
 }
 
 /** Read-only and off the main thread; callers asking during a walk share it. */

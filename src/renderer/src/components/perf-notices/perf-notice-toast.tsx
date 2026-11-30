@@ -1,15 +1,20 @@
 import { toast } from 'sonner'
 import { ArrowRight, Lightbulb } from 'lucide-react'
+import { track } from '@/diagnostics/telemetry/telemetry'
 import { translate } from '@/i18n/i18n'
 import { useAppStore } from '@/store/index'
 import { TRAILING_ACTIONS_CLASS_NAMES } from '@/components/ui/sonner'
 import { getEffectiveBrowserMemorySaverHours } from '../../../../shared/browser/guest-lifecycle/browser-memory-saver'
 import { withPerfNoticeOff } from '../../../../shared/perf-notices/perf-notice-settings'
+import { errorMessage } from '../../../../shared/errors/error-message'
+import { formatBytes } from '../../../../shared/text/format-bytes'
+import { requestDeleteAgentHistoryTurnOn } from '../settings/agents/behavior/delete-agent-history-turn-on-request'
 import { recordPerfNoticeShown, snoozePerfNotice } from './perf-notice-ledger'
 
 export type PerfNotice =
   | { id: 'hidden-browser-tabs'; count: number; hours: number }
   | { id: 'disk-almost-full' }
+  | { id: 'codex-history'; bytes: number; complete: boolean }
 
 type Copy = {
   title: string
@@ -86,6 +91,47 @@ function copyFor(notice: PerfNotice): Copy {
           }
         }
       }
+    case 'codex-history':
+      return {
+        title: translate('perfNotices.codexHistory.title', 'Free up space from Codex history'),
+        description: translate(
+          'perfNotices.codexHistory.description',
+          'Codex chat history uses {{size}}. Turn on "Delete Claude Code and Codex history when a workspace is deleted" to free it as you remove workspaces.',
+          // Why: a walk cut short by its budget counted at least this much, as the settings badge shows.
+          { size: `${formatBytes(notice.bytes)}${notice.complete ? '' : '+'}` }
+        ),
+        action: {
+          label: translate('perfNotices.codexHistory.turnOn', 'Turn on'),
+          onClick: () => {
+            const { settings, openSettingsTarget, openSettingsPage, updateSettingsOrThrow } =
+              useAppStore.getState()
+            if (settings?.deleteAgentTranscriptsWithWorkspace === true) {
+              openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
+              openSettingsPage()
+              return
+            }
+            void updateSettingsOrThrow({ deleteAgentTranscriptsWithWorkspace: true }).then(
+              () => {
+                requestDeleteAgentHistoryTurnOn({
+                  bytes: notice.bytes,
+                  complete: notice.complete
+                })
+                openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
+                openSettingsPage()
+              },
+              (error: unknown) => {
+                toast.error(
+                  translate(
+                    'perfNotices.codexHistory.turnOnFailed',
+                    "Couldn't turn on the setting."
+                  ),
+                  { description: errorMessage(error) }
+                )
+              }
+            )
+          }
+        }
+      }
   }
 }
 
@@ -96,6 +142,7 @@ function perfNoticeToastId(id: PerfNotice['id']): string {
 export function showPerfNotice(notice: PerfNotice, now: number): void {
   const id = notice.id
   recordPerfNoticeShown(id, now)
+  track('perf_notice_shown', { notice_id: id })
   const copy = copyFor(notice)
   toast(copy.title, {
     id: perfNoticeToastId(id),
@@ -104,15 +151,25 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
     icon: <Lightbulb className="size-4 text-muted-foreground" />,
     duration: Infinity,
     classNames: TRAILING_ACTIONS_CLASS_NAMES,
-    action: copy.action,
+    action: copy.action && {
+      ...copy.action,
+      onClick: () => {
+        track('perf_notice_outcome', { notice_id: id, outcome: 'accepted' })
+        copy.action?.onClick()
+      }
+    },
     cancel: {
       label: translate('perfNotices.dontShowAgain', "Don't show again"),
       onClick: () => {
+        track('perf_notice_outcome', { notice_id: id, outcome: 'dont_show_again' })
         const { settings, updateSettings } = useAppStore.getState()
         void updateSettings({ perfNoticesOff: withPerfNoticeOff(settings, id, true) })
       }
     },
     // Why: the close button is "not now": the notice stays quiet for its snooze window.
-    onDismiss: () => snoozePerfNotice(id, Date.now())
+    onDismiss: () => {
+      track('perf_notice_outcome', { notice_id: id, outcome: 'not_now' })
+      snoozePerfNotice(id, Date.now())
+    }
   })
 }

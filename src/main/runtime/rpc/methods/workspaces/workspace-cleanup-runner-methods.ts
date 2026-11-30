@@ -70,6 +70,13 @@ export const WORKSPACE_CLEANUP_RUNNER_METHODS = [
       (await ensureWorkspaceCleanupRunner(runtime)).runNow(params.trigger ?? 'run-now')
   }),
   defineMethod({
+    name: 'workspaceCleanup.backfillAgentTranscripts',
+    permission: 'workspace',
+    params: null,
+    handler: async (_params, { runtime }) =>
+      (await ensureWorkspaceCleanupRunner(runtime)).backfillAgentTranscripts()
+  }),
+  defineMethod({
     name: 'workspaceCleanup.report',
     permission: 'workspace',
     params: null,
