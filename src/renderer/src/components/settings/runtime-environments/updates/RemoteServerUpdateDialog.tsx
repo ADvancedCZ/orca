@@ -12,6 +12,10 @@ import {
 } from '@/components/ui/dialog'
 import { Progress } from '@/components/ui/progress'
 import { useAppStore } from '@/store/index'
+import {
+  useRemoteServerUpdateActionable,
+  useRemoteServerUpdateWithdrawn
+} from '@/runtime/hosts/updates/use-remote-server-update-actionable'
 import type { RemoteServerUpdateEntry } from '../../../../../../shared/remote-runtime/host-updates/remote-server-update-coordinator'
 import type { RemoteServerUpdateCheck } from '@/store/slices/runtime-host-updates/remote-server-updates'
 import { useTranslate } from '@/i18n/use-translate'
@@ -82,23 +86,26 @@ function OfflineServerHelp({ details }: { details: string | null }): React.JSX.E
 
 function ServerUpdateRow({
   entry,
+  canUpdate,
+  withdrawn,
   disabled,
   onUpdate
 }: {
   entry: RemoteServerUpdateEntry
+  canUpdate: boolean
+  withdrawn: boolean
   disabled: boolean
   onUpdate: () => void
 }): React.JSX.Element {
   const t = useTranslate()
-  const canUpdate = entry.phase === 'available' || entry.phase === 'failed'
-  const help = entryHelp(entry, t)
+  const help = withdrawn ? null : entryHelp(entry, t)
   return (
     <div className="space-y-2 px-3 py-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-medium">{entry.name}</span>
-            <RemoteServerUpdateStatus entry={entry} compact />
+            <RemoteServerUpdateStatus entry={entry} compact withdrawn={withdrawn} />
           </div>
           <p className="text-xs text-muted-foreground">{versionDescription(entry, t)}</p>
         </div>
@@ -110,7 +117,7 @@ function ServerUpdateRow({
           </Button>
         ) : null}
       </div>
-      {entry.phase === 'downloading' && entry.progress !== null ? (
+      {!withdrawn && entry.phase === 'downloading' && entry.progress !== null ? (
         <Progress
           value={entry.progress}
           aria-label={t(
@@ -120,7 +127,7 @@ function ServerUpdateRow({
           )}
         />
       ) : null}
-      {entry.phase === 'offline' ? (
+      {!withdrawn && entry.phase === 'offline' ? (
         <OfflineServerHelp details={entry.error} />
       ) : help ? (
         <p
@@ -147,14 +154,16 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
   const running = useAppStore((state) => state.remoteServerUpdatesRunning)
   const refresh = useAppStore((state) => state.refreshRemoteServerUpdates)
   const start = useAppStore((state) => state.startRemoteServerUpdates)
-  const eligible = entries.filter(
-    (entry) => entry.phase === 'available' || entry.phase === 'failed'
-  )
+  const actionable = useRemoteServerUpdateActionable()
+  const isWithdrawn = useRemoteServerUpdateWithdrawn()
+  const eligible = entries.filter(actionable)
   const allCurrent =
     entries.length > 0 &&
     !checking &&
     !running &&
-    entries.every((entry) => entry.phase === 'current' || entry.phase === 'updated')
+    entries.every(
+      (entry) => !isWithdrawn(entry) && (entry.phase === 'current' || entry.phase === 'updated')
+    )
   const liveTabCount = eligible.reduce((total, entry) => total + entry.liveTabCount, 0)
   const liveLeafCount = eligible.reduce((total, entry) => total + entry.liveLeafCount, 0)
   const liveTabLabel =
@@ -191,7 +200,7 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
     // replace or fail the current one's.
     const stillCurrent = (): boolean =>
       useAppStore.getState().remoteServerUpdateDialogOpeningId === startedIn
-    void refresh().then(
+    void refresh(undefined, { joinInFlight: true }).then(
       (check) => {
         if (check && stillCurrent()) {
           setOwned({ check, openingId: startedIn })
@@ -204,8 +213,9 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
       }
     )
   }, [refresh])
-  // Each opening gets its own check, so the opening id is a dependency too.
-  const needsCheck = open && currentCheck === null && !refreshFailed && !checking && !running
+  // Each opening gets its own check (joining an explicit Check already in flight without queuing
+  // a plain second pass), so the opening id is a dependency too.
+  const needsCheck = open && currentCheck === null && !refreshFailed && !running
   useEffect(() => {
     if (needsCheck) {
       runRefresh()
@@ -272,6 +282,8 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
                 <ServerUpdateRow
                   key={entry.environmentId}
                   entry={entry}
+                  canUpdate={actionable(entry)}
+                  withdrawn={isWithdrawn(entry)}
                   disabled={updatesBlocked}
                   onUpdate={() => {
                     if (currentCheck) {
@@ -303,7 +315,7 @@ export function RemoteServerUpdateDialog(): React.JSX.Element {
               variant="link"
               size="inlineInherit"
               disabled={running}
-              onClick={runRefresh}
+              onClick={() => setFailedIn(null)}
             >
               {t('auto.components.settings.RemoteServerUpdateDialog.retry', 'Retry')}
             </Button>
