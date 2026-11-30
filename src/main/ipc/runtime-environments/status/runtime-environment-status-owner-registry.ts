@@ -96,6 +96,10 @@ export function createRuntimeEnvironmentStatusOwnerRegistry({
   ): RuntimeHostStatusOwner | undefined {
     return statusOwners.get(environmentId)?.owner
   }
+  function listRuntimeEnvironmentStatusOwnerIds(): Iterable<string> {
+    return statusOwners.keys()
+  }
+
   function retireRuntimeEnvironmentStatusOwner(environmentId: string): void {
     const status = statusOwners.get(environmentId)
     statusOwners.delete(environmentId)
@@ -109,6 +113,7 @@ export function createRuntimeEnvironmentStatusOwnerRegistry({
     getRuntimeEnvironmentStatusSnapshot,
     getRuntimeEnvironmentStatusSnapshots,
     getOwnedRuntimeEnvironmentStatusOwner,
+    listRuntimeEnvironmentStatusOwnerIds,
     retireRuntimeEnvironmentStatusOwner
   }
 }

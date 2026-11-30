@@ -54,6 +54,7 @@ export const {
   getRuntimeEnvironmentStatusSnapshot,
   getRuntimeEnvironmentStatusSnapshots,
   getOwnedRuntimeEnvironmentStatusOwner,
+  listRuntimeEnvironmentStatusOwnerIds,
   retireRuntimeEnvironmentStatusOwner
 } = createRuntimeEnvironmentStatusOwnerRegistry({
   closeRemoteRuntimeRequestConnection,
@@ -105,6 +106,15 @@ export function closeRemoteRuntimeRequestConnection(environmentId: string): void
   requestConnections.delete(environmentId)
   cached?.connection.close()
   closeRemoteRuntimeSharedControlConnection(environmentId)
+}
+
+/** Servers this process holds a socket or status owner for, each able to redial on its own. */
+export function listRuntimeEnvironmentTransportIds(): Set<string> {
+  return new Set([
+    ...requestConnections.keys(),
+    ...sharedControlConnections.keys(),
+    ...listRuntimeEnvironmentStatusOwnerIds()
+  ])
 }
 
 export function sendRemoteRuntimeSharedControlRequest<TResult>(

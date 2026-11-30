@@ -17,17 +17,15 @@ import {
   registerRuntimeEnvironmentPassiveHandlers
 } from './connectivity/runtime-environment-connectivity-handlers'
 import { isRuntimeEnvironmentManuallyDisconnected } from './connectivity/runtime-environment-manual-disconnect'
+import { getRuntimeEnvironmentStatusOwner } from './connections/runtime-environment-request-connections'
 import {
-  closeRemoteRuntimeRequestConnection,
-  getRuntimeEnvironmentStatusOwner
-} from './connections/runtime-environment-request-connections'
+  listRuntimeEnvironmentTransportIds,
+  retireRemoteRuntimeTransports
+} from './connections/runtime-environment-transport-retirement'
 import { setRefusedPairingHandlers } from './pairing/runtime-environment-pairing-refusal-registry'
 import { setManagedOrcadPairingRepairedListener } from '../../managed-server/lifecycle/orcad-managed-pairing-repaired-listener'
 import { forgetManagedOrcadAutomaticFailures } from '../../managed-server/lifecycle/orcad-managed-tunnel'
-import {
-  advanceRuntimeEnvironmentTransportGeneration,
-  onRuntimeEnvironmentTransportGenerationRetired
-} from './connections/runtime-environment-transport-generation'
+import { onRuntimeEnvironmentTransportGenerationRetired } from './connections/runtime-environment-transport-generation'
 import { resetSharedControlSupport } from './connections/runtime-environment-shared-control-support'
 import { RUNTIME_ENVIRONMENT_HANDLER_CHANNELS } from './runtime-environment-handler-channels'
 import { registerLazyRuntimeEnvironmentHandlers } from './lazy-runtime-environment-handlers'
@@ -38,7 +36,7 @@ import {
   forgetPortForwardsOfRemovedEnvironments,
   registerRuntimeEnvironmentPortForwardHandlers
 } from './port-forwarding/runtime-environment-port-forward-handlers'
-import { advanceRuntimeEnvironmentCapabilityIncarnation } from './connections/runtime-environment-capability-evidence'
+import { createRemovedRuntimeEnvironmentTransportRetirement } from './catalog/runtime-environment-removed-transports'
 import { retireMobileDesktopRelayEnvironment } from './mobile-relay/runtime-environment-mobile-relay-hosts'
 import { watchRuntimeEnvironmentPreference } from './catalog/runtime-environment-preference'
 import { publishRuntimeEnvironmentCatalogChanged } from './catalog/runtime-environment-catalog-broadcast'
@@ -96,9 +94,7 @@ onRuntimeEnvironmentTransportGenerationRetired((environmentId) => {
 /** Returns once the environment's client-hosted browser pages have been released. */
 export async function invalidateRuntimeEnvironmentTransport(environmentId: string): Promise<void> {
   // Same-ID re-pairing must retire every transport authenticated as the former peer.
-  advanceRuntimeEnvironmentCapabilityIncarnation(environmentId)
-  advanceRuntimeEnvironmentTransportGeneration(environmentId)
-  closeRemoteRuntimeRequestConnection(environmentId)
+  retireRemoteRuntimeTransports(environmentId)
   closeSubscriptionsForEnvironment(environmentId)
   retireMobileDesktopRelayEnvironment(environmentId)
   resetDesktopBrowserBridgeEnvironment(environmentId)
@@ -133,9 +129,16 @@ async function reactivateRuntimeEnvironmentStatus(environmentId: string): Promis
   ;(await getRuntimeEnvironmentStatusOwner(userDataPath, environmentId)).activate()
 }
 
-/** One registry read proves which servers are gone; their sessions and port forwards go with them. */
+// Settings' Remove invalidates its server itself; a CLI or script removal only rewrites the registry,
+// and the server's sockets would otherwise redial until restart (#20995).
+const retireTransportsOfRemovedEnvironments = createRemovedRuntimeEnvironmentTransportRetirement(
+  invalidateRuntimeEnvironmentTransport
+)
+
+/** One registry read proves which servers are gone; their transports, sessions and port forwards go with them. */
 async function retireStateOfRemovedEnvironments(store: Store): Promise<void> {
   const known = await readSavedRuntimeEnvironmentIds(getUserDataPath())
+  retireTransportsOfRemovedEnvironments(known, listRuntimeEnvironmentTransportIds())
   try {
     reconcileOrphanedRuntimeSessions(store, known)
   } catch (error) {
