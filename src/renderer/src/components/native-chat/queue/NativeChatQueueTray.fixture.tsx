@@ -20,7 +20,7 @@ import { NativeChatWaitingAgentMailRows } from './NativeChatWaitingAgentMailRows
 // Dev-only: the queue tray in each state it takes, in a chat pane with its neighbours (item 2922).
 type Scene = {
   /** The usage-limit card shows, with Orca's own continue scheduled or off. */
-  limit?: 'auto' | 'off'
+  limit?: 'auto' | 'off' | 'back'
   pause?: 'stopped' | 'failed'
   queued: number
   long?: boolean
@@ -38,6 +38,8 @@ const LONG =
 
 const limitOff: UsageLimitFixtureState = { agent: 'Claude', window: 'session', resetIn: 134 }
 const limitAuto: UsageLimitFixtureState = { ...limitOff, auto: 'scheduled' }
+/** The reset has passed with auto-continue off: the card offers Continue. */
+const limitBack: UsageLimitFixtureState = { ...limitOff, resetIn: -1 }
 
 const noop = async (): Promise<void> => {}
 const mailActions: NativeChatWaitingAgentMail = {
@@ -109,7 +111,7 @@ function controller({ queued, long, pause }: Scene) {
 }
 
 function scene(width: number, shown: Scene) {
-  const usage = shown.limit === 'auto' ? limitAuto : limitOff
+  const usage = shown.limit === 'auto' ? limitAuto : shown.limit === 'back' ? limitBack : limitOff
   return defineFixture({
     render: () => (
       <div style={{ width }}>
@@ -141,6 +143,7 @@ const SCENES: Record<string, Scene> = {
   limitAuto3: { limit: 'auto', queued: 3 },
   limitOff1: { limit: 'off', queued: 1 },
   limitOff3: { limit: 'off', queued: 3 },
+  limitBack2: { limit: 'back', queued: 2 },
   stopped3: { pause: 'stopped', queued: 3 },
   failed1: { pause: 'failed', queued: 1 },
   stoppedMail: { pause: 'stopped', queued: 0, mail: true },
@@ -157,6 +160,8 @@ export const limitOff1_320 = scene(320, SCENES.limitOff1)
 export const limitOff1_1280 = scene(1280, SCENES.limitOff1)
 export const limitOff3_320 = scene(320, SCENES.limitOff3)
 export const limitOff3_1280 = scene(1280, SCENES.limitOff3)
+export const limitBack2_320 = scene(320, SCENES.limitBack2)
+export const limitBack2_1280 = scene(1280, SCENES.limitBack2)
 export const stopped3_320 = scene(320, SCENES.stopped3)
 export const stopped3_1280 = scene(1280, SCENES.stopped3)
 export const failed1_320 = scene(320, SCENES.failed1)

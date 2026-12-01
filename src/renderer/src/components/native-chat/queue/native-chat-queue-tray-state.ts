@@ -4,8 +4,9 @@ import type { NativeChatUsageLimitShown } from '../usage/native-chat-usage-limit
 export type NativeChatQueueTrayState =
   | { kind: 'hidden' }
   | { kind: 'queued' }
-  /** The usage-limit card owns the wait: no Resume, and the queue drains once the chat continues. */
-  | { kind: 'limit'; autoResumes: boolean }
+  /** The usage-limit card owns the wait: no Resume, and the queue drains once the chat continues.
+   *  While `waiting`, no row offers Send either: it would fail at once. */
+  | { kind: 'limit'; autoResumes: boolean; waiting: boolean }
   /** Null for a pause reason this renderer doesn't know (a newer host's). */
   | { kind: 'paused'; reason: 'stopped' | 'failed' | null }
 
@@ -19,7 +20,7 @@ export function nativeChatQueueTrayState(input: {
     return { kind: 'hidden' }
   }
   if (input.usageLimit) {
-    return { kind: 'limit', autoResumes: input.usageLimit.autoResumes }
+    return { kind: 'limit', ...input.usageLimit }
   }
   if (input.pause) {
     const { reason } = input.pause

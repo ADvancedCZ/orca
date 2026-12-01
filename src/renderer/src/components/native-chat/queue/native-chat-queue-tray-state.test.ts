@@ -9,7 +9,7 @@ import type { NativeChatMessage } from '../../../../../shared/native-chat/native
 
 const stopped = { reason: 'stopped' }
 const failed = { reason: 'failed' }
-const limit = (autoResumes: boolean) => ({ autoResumes })
+const limit = (autoResumes: boolean, waiting = true) => ({ autoResumes, waiting })
 
 it('never draws a header without rows, whatever holds the mail the transcript draws', () => {
   for (const pause of [null, stopped, failed]) {
@@ -23,11 +23,19 @@ it('lets the usage-limit card own the wait: no Paused, no Resume, whatever the p
   for (const pause of [null, stopped, failed]) {
     expect(nativeChatQueueTrayState({ count: 3, pause, usageLimit: limit(true) })).toEqual({
       kind: 'limit',
-      autoResumes: true
+      autoResumes: true,
+      waiting: true
     })
     expect(nativeChatQueueTrayState({ count: 1, pause, usageLimit: limit(false) })).toEqual({
       kind: 'limit',
-      autoResumes: false
+      autoResumes: false,
+      waiting: true
+    })
+    // Past the reset, rows may send again; the card's Continue still owns the queue.
+    expect(nativeChatQueueTrayState({ count: 1, pause, usageLimit: limit(false, false) })).toEqual({
+      kind: 'limit',
+      autoResumes: false,
+      waiting: false
     })
   }
 })

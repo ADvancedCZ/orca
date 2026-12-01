@@ -107,9 +107,13 @@ export function NativeChatQueuedMessageList({
   const offersMore = !editing && rowCap < NATIVE_CHAT_QUEUE_FULL_ROWS && hiddenCount > 0
   const shownCards = offersMore && !showAll ? cards.slice(0, rowCap) : cards
   const newest = cards.at(-1)
+  // A limit still in force: a send now fails at once, so rows keep only Edit and Delete.
+  const sendHeld = tray.kind === 'limit' && tray.waiting
   // Mail first in line is what the shortcut sends, so no card advertises it then.
   const steerableHead =
-    controller.queueCapable && !controller.mailLeads ? headSteerableQueuedMessageCard(cards) : null
+    controller.queueCapable && !controller.mailLeads && !sendHeld
+      ? headSteerableQueuedMessageCard(cards)
+      : null
   // The first attention card that states a failure: an unconfirmed one has no caption and must not hide a later Retry.
   const attentionCaption = listShown
     ? null
@@ -255,6 +259,7 @@ export function NativeChatQueuedMessageList({
                       showsSteerShortcut={card === steerableHead}
                       agentWorking={controller.isWorking}
                       steerHeld={steerHeld}
+                      sendHidden={sendHeld}
                       pending={controller.pending(card.messageId)}
                       onSteer={() => refocusAfter(controller.steer(card.messageId))}
                       onDelete={() => refocusAfter(controller.remove(card.messageId))}

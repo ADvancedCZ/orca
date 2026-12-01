@@ -26,11 +26,14 @@ function trayWords(
         reason: null
       }
     case 'limit':
+      // Past the reset with auto-continue off, the card's Continue is what sends them: no suffix.
       return {
         label: queuedCount,
         reason: tray.autoResumes
           ? t('components.native-chat.queuedMessages.autoResumes', 'auto-resumes')
-          : t('components.native-chat.queuedMessages.waitsForLimit', 'waits for limit')
+          : tray.waiting
+            ? t('components.native-chat.queuedMessages.waitsForLimit', 'waits for limit')
+            : null
       }
     case 'paused':
       return {
