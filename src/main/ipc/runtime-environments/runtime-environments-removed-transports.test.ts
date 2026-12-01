@@ -340,6 +340,10 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
   })
 
   it('runs every sibling past a throwing one and keeps retrying a failed close after a same-id re-add', async () => {
+    fixture.dial('child')
+    await vi.waitFor(() => expect(fixture.held().has('child')).toBe(true), { timeout: 5_000 })
+    // Armed only now: opening the first socket also advances the generation, and the throwing
+    // listener must fire on the removal, not on that dial.
     const heard: string[] = []
     let firstThrew = false
     const stopFirst = onRuntimeEnvironmentTransportGenerationRetired((environmentId) => {
@@ -349,8 +353,6 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
       }
     })
     const stopSecond = onRuntimeEnvironmentTransportGenerationRetired((id) => heard.push(id))
-    fixture.dial('child')
-    await vi.waitFor(() => expect(fixture.held().has('child')).toBe(true), { timeout: 5_000 })
     const realClose = RemoteRuntimeSharedControlConnection.prototype.close
     const closedFor = new Set<RemoteRuntimeSharedControlConnection>()
     const failed: RemoteRuntimeSharedControlConnection[] = []

@@ -5,16 +5,17 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import type * as SavedIds from './runtime-environment-saved-ids'
 
-const { getPathMock, reads } = vi.hoisted(() => ({
-  getPathMock: vi.fn(),
-  reads: {
-    settled: 0,
-    failWithout: null as string | null,
-    // Sampled when the fault fires, to prove the server was still held at that read.
-    probe: null as (() => boolean) | null,
-    faulted: null as { settled: number; held: boolean } | null
-  }
-}))
+type ReadState = {
+  settled: number
+  failWithout: string | null
+  /** Sampled when the fault fires, to prove the server was still held at that read. */
+  probe: (() => boolean) | null
+  faulted: { settled: number; held: boolean } | null
+}
+const { getPathMock, reads } = vi.hoisted(() => {
+  const readState: ReadState = { settled: 0, failWithout: null, probe: null, faulted: null }
+  return { getPathMock: vi.fn(), reads: readState }
+})
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
   app: { getPath: getPathMock },
