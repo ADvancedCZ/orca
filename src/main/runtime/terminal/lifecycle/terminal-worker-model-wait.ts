@@ -29,6 +29,13 @@ const SCREEN_RECHECK_MS = 20_000
 export abstract class RuntimeTerminalWorkerModelWait extends RuntimePtyExitWorkerObservation {
   private stallScreenBaselines?: Map<string, string>
 
+  confirmsWorkerModelWaitTurnEnd(paneKey: string): boolean {
+    const handle = this.getTerminalHandleForPaneKey(paneKey)
+    const ptyId = handle ? this.resolveLeafForHandle(handle)?.ptyId : undefined
+    const lines = ptyId ? this.readLiveTerminalLogicalScreenLines(ptyId) : null
+    return lines !== null && claudeTurnDoneOnScreen(lines, { logical: true })
+  }
+
   async observeWorkerModelWait(paneKey: string, wait: TerminalModelWait): Promise<boolean> {
     const handle = this.getTerminalHandleForPaneKey(paneKey)
     const ptyId = handle ? this.resolveLeafForHandle(handle)?.ptyId : undefined
