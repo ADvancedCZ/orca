@@ -2,7 +2,8 @@ import '../../../shared/remote-runtime/host-store/environment-store-worker-test-
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { installFakeAppEnvironment } from '../../../../config/scripts/test-runtime/environment/vitest-host-ports-setup'
 import type * as SavedIds from './catalog/runtime-environment-saved-ids'
 import type { Store } from '../../persistence/loading-store/store'
 
@@ -20,11 +21,12 @@ const { getPathMock, reads, browserHosts } = vi.hoisted(() => {
     gates: new Map(),
     start: async () => {}
   }
-  const readState: { count: number; failNext: number; gate: Promise<void> | null } = {
-    count: 0,
-    failNext: 0,
-    gate: null
-  }
+  const readState: {
+    count: number
+    settled: number
+    failWithout: string | null
+    gate: Promise<void> | null
+  } = { count: 0, settled: 0, failWithout: null, gate: null }
   return { getPathMock: vi.fn(), reads: readState, browserHosts: hosts }
 })
 vi.mock('electron', () => ({
@@ -39,12 +41,18 @@ vi.mock('./catalog/runtime-environment-saved-ids', async (importOriginal) => {
       ...args: Parameters<typeof actual.readSavedRuntimeEnvironmentIds>
     ) => {
       reads.count += 1
-      if (reads.failNext > 0) {
-        reads.failNext -= 1
-        return Promise.resolve(null)
-      }
       const gate = reads.gate ?? Promise.resolve()
-      return gate.then(() => actual.readSavedRuntimeEnvironmentIds(...args))
+      return gate
+        .then(() => actual.readSavedRuntimeEnvironmentIds(...args))
+        .then((saved) => {
+          reads.settled += 1
+          // Fails the first read that sees this server gone, as a transient worker error would.
+          if (saved && reads.failWithout !== null && !saved.has(reads.failWithout)) {
+            reads.failWithout = null
+            return null
+          }
+          return saved
+        })
     }
   }
 })
@@ -158,7 +166,14 @@ const storeFor = (getSshTargets: () => never[]): Store =>
   }) as unknown as Store
 const store = storeFor(() => [])
 
-const settle = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+// One turn of the event loop, so pending rejections and continuations have run.
+const nextTurn = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+const afterNextRead = async (before: number): Promise<void> => {
+  await vi.waitFor(() => expect(reads.settled).toBeGreaterThan(before), { timeout: 5_000 })
+  await nextTurn()
+}
+// The shared setup resets the app environment before each test; this suite's paths live here.
+const useUserDataPath = (): void => installFakeAppEnvironment({ getPath: () => userDataPath })
 const held = (): Promise<void> & { release: () => void; fail: (error: Error) => void } => {
   let release = (): void => {}
   let fail = (_error: Error): void => {}
@@ -182,6 +197,7 @@ const readd = (id: string, pairingRevision: number): void => {
 }
 
 beforeAll(async () => {
+  useUserDataPath()
   fixture = await startRemovedServerFixture(userDataPath)
   // Loads the browser runtime stand-in, as opening a paired browser page would.
   await import('../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-runtime')
@@ -191,6 +207,7 @@ beforeAll(async () => {
   write()
   await registerRuntimeEnvironmentHandlers(store)
 })
+beforeEach(useUserDataPath)
 afterAll(() => {
   fixture.close()
   rmSync(userDataPath, { recursive: true, force: true })
@@ -199,11 +216,10 @@ afterAll(() => {
 describe('desktop: a server removed outside Settings stops redialing', () => {
   it('retires it after the read that saw the removal failed, with no further write', async () => {
     fixture.dial('quiet')
-    await settle(500)
-    expect(fixture.held().has('quiet')).toBe(true)
+    await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(true), { timeout: 5_000 })
 
-    // Every read this change triggers fails; nothing writes the registry again.
-    reads.failNext = 2
+    // The read that sees the removal fails; nothing writes the registry again.
+    reads.failWithout = 'quiet'
     remove('quiet')
 
     await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(false), { timeout: 5_000 })
@@ -239,7 +255,12 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
 
     remove('same')
     await vi.waitFor(() => expect(browserHosts.closed).toContain('same@1'), { timeout: 5_000 })
-    await settle(1_500)
+    await vi.waitFor(() => expect(browserHosts.published).toContain('same@2'), { timeout: 5_000 })
+    // One more registry change, so a pass that began after the replacement has run too.
+    const before = reads.settled
+    saved.set('nudge', undefined)
+    write()
+    await afterNextRead(before)
     stopListening()
 
     expect(browserHosts.closed).not.toContain('same@2')
@@ -295,7 +316,7 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     })
     const stopSecond = onRuntimeEnvironmentTransportGenerationRetired((id) => heard.push(id))
     fixture.dial('child')
-    await settle(300)
+    await vi.waitFor(() => expect(fixture.held().has('child')).toBe(true), { timeout: 5_000 })
     const realClose = RemoteRuntimeSharedControlConnection.prototype.close
     const closedFor = new Set<RemoteRuntimeSharedControlConnection>()
     const failed: RemoteRuntimeSharedControlConnection[] = []
@@ -333,14 +354,17 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     const invalidation = invalidateRuntimeEnvironmentTransport(fixture.keptId).finally(() => {
       settled = true
     })
-    // Status reactivation finishes meanwhile; the release is still held.
-    await settle(500)
+    // Retirement drops the status owner at once; reactivation brings a new one back.
+    await vi.waitFor(() => expect(fixture.held().has(fixture.keptId)).toBe(true), {
+      timeout: 5_000
+    })
+    await nextTurn()
     expect(settled).toBe(false)
 
     close.fail(new Error('release failed'))
 
     await expect(invalidation).rejects.toThrow('release failed')
-    await settle(50)
+    await nextTurn()
     process.off('unhandledRejection', unhandled)
     expect(unhandled).not.toHaveBeenCalled()
   })
@@ -362,7 +386,10 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     readHold.release()
     startupHold.release()
     await Promise.all([stale, replacement])
-    await settle(500)
+    // Every read issued so far, the held one included, has finished, and so has whatever the stale
+    // watch did after it.
+    await vi.waitFor(() => expect(reads.settled).toBe(reads.count), { timeout: 5_000 })
+    await nextTurn()
 
     expect(publishRuntimeEnvironmentCatalogChanged).not.toHaveBeenCalled()
     expect(staleSshTargets).not.toHaveBeenCalled()

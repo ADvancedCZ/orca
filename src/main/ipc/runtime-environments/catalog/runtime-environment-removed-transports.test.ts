@@ -7,7 +7,7 @@ import type * as SavedIds from './runtime-environment-saved-ids'
 
 const { getPathMock, reads } = vi.hoisted(() => ({
   getPathMock: vi.fn(),
-  reads: { count: 0, failNext: 0 }
+  reads: { settled: 0, failWithout: null as string | null }
 }))
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
@@ -21,12 +21,15 @@ vi.mock('./runtime-environment-saved-ids', async (importOriginal) => {
     readSavedRuntimeEnvironmentIds: (
       ...args: Parameters<typeof actual.readSavedRuntimeEnvironmentIds>
     ) => {
-      reads.count += 1
-      if (reads.failNext > 0) {
-        reads.failNext -= 1
-        return Promise.resolve(null)
-      }
-      return actual.readSavedRuntimeEnvironmentIds(...args)
+      return actual.readSavedRuntimeEnvironmentIds(...args).then((saved) => {
+        reads.settled += 1
+        // Fails the first read that sees this server gone, as a transient worker error would.
+        if (saved && reads.failWithout !== null && !saved.has(reads.failWithout)) {
+          reads.failWithout = null
+          return null
+        }
+        return saved
+      })
     }
   }
 })
@@ -39,12 +42,9 @@ getPathMock.mockReturnValue(userDataPath)
 let fixture: Awaited<ReturnType<typeof startRemovedServerFixture>>
 let stopWatch: (() => void) | undefined
 
-const settle = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
-// The registry watch coalesces events for 200 ms before it reads.
-const afterWatchPass = async (): Promise<void> => {
-  const before = reads.count
-  await vi.waitFor(() => expect(reads.count).toBeGreaterThan(before), { timeout: 5_000 })
-  await settle(300)
+// Settles once a registry read that began after the caller's write has finished.
+const afterNextRead = async (before: number): Promise<void> => {
+  await vi.waitFor(() => expect(reads.settled).toBeGreaterThan(before), { timeout: 5_000 })
 }
 
 beforeAll(async () => {
@@ -52,7 +52,7 @@ beforeAll(async () => {
 })
 afterEach(() => {
   stopWatch?.()
-  reads.failNext = 0
+  reads.failWithout = null
 })
 afterAll(() => {
   fixture.close()
@@ -64,10 +64,9 @@ describe('headless serve: a server removed outside the app stops redialing', () 
     fixture.save([{ id: fixture.keptId }, { id: 'quiet' }])
     stopWatch = watchRemovedRuntimeEnvironmentTransports(userDataPath)
     fixture.dial('quiet')
-    await settle(500)
-    expect(fixture.held().has('quiet')).toBe(true)
+    await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(true), { timeout: 5_000 })
 
-    reads.failNext = 1
+    reads.failWithout = 'quiet'
     fixture.save([{ id: fixture.keptId }])
 
     await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(false), { timeout: 5_000 })
@@ -76,8 +75,9 @@ describe('headless serve: a server removed outside the app stops redialing', () 
   it('retires a transport that publishes after the removal scan, with no further write', async () => {
     fixture.save([{ id: fixture.keptId }, { id: 'late' }])
     stopWatch = watchRemovedRuntimeEnvironmentTransports(userDataPath)
+    const before = reads.settled
     fixture.save([{ id: fixture.keptId }])
-    await afterWatchPass()
+    await afterNextRead(before)
 
     // A caller that resolved `late` before the write opens its socket only now.
     fixture.dial('late')
