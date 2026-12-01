@@ -1,4 +1,5 @@
 import type { NativeChatTextBlock } from '../../../../../../src/shared/native-chat/native-chat-types'
+import { LOOK_AROUND_OFF_NOTE_COPY } from '../../../../../../src/shared/bots/bot-look-around-off-note'
 import { readWholeAgentSessionFailureFact } from '../../../../../../src/shared/agent-session/failures/agent-session-failure'
 import { agentSessionFailureSentence } from '../../../../../../src/shared/agent-session/failures/agent-session-failure-words'
 import { nativeChatOrcaStopRowText } from '../../../../../../src/shared/native-chat/transcript/continuation/native-chat-orca-stop-words'
@@ -23,6 +24,12 @@ export function noticeLineText(
       { continueAvailable: names.continuation?.continueAvailable === true, remoteHost: true },
       say
     )
+  }
+  if (notice.lookAroundOff) {
+    return t('chat.lookAroundOff.turnedOff', LOOK_AROUND_OFF_NOTE_COPY.turnedOffOther, {
+      count: notice.lookAroundOff.count,
+      defaultValue_one: LOOK_AROUND_OFF_NOTE_COPY.turnedOffOne
+    })
   }
   const failure = readWholeAgentSessionFailureFact(notice.failure)
   if (failure?.kind === 'usageLimitReached') {

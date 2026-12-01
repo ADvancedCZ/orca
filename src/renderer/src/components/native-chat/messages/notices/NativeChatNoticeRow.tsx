@@ -30,6 +30,7 @@ import { NativeChatInterruptedContinueButton } from '../../usage/NativeChatInter
 import { nativeChatOrcaStopRowText } from '../../../../../../shared/native-chat/transcript/continuation/native-chat-orca-stop-words'
 import { sayNativeChatOrcaStopTranslated } from './native-chat-orca-stop-words-text'
 import { openBotSettings } from '@/components/bots/bot-settings-open'
+import { LOOK_AROUND_OFF_NOTE_COPY } from '../../../../../../shared/bots/bot-look-around-off-note'
 import {
   BOT_CONTEXT_NOTE_COPY,
   type BotContextChange
@@ -127,6 +128,20 @@ export function NativeChatNoticeRow({
   }
   if (block.tidyUp) {
     return <BotTidyUpLine note={block.tidyUp} />
+  }
+  if (block.lookAroundOff) {
+    return (
+      <p className="min-w-0 max-w-full text-sm text-chat-foreground-faint">
+        {t(
+          'components.native-chat.lookAround.turnedOff',
+          LOOK_AROUND_OFF_NOTE_COPY.turnedOffOther,
+          {
+            count: block.lookAroundOff.count,
+            defaultValue_one: LOOK_AROUND_OFF_NOTE_COPY.turnedOffOne
+          }
+        )}
+      </p>
+    )
   }
   if (block.botContext) {
     const { botId, changed } = block.botContext
