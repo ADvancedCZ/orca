@@ -46,23 +46,6 @@ type InFlightContinue = {
 }
 
 const inFlightByDispatch = new Map<string, InFlightContinue>()
-const pendingNoticesByDispatch = new Map<string, () => boolean>()
-
-/** Retry a coordinator notice whose write failed transiently after continuation acceptance. */
-export function flushPendingAutoContinueNotice(db: OrchestrationDb, dispatchId: string): void {
-  const retry = pendingNoticesByDispatch.get(dispatchId)
-  if (!retry) {
-    return
-  }
-  if (readAutoContinuedRequestId(db, dispatchId) !== null || retry()) {
-    pendingNoticesByDispatch.delete(dispatchId)
-    return
-  }
-  const status = db.getDispatchContextById(dispatchId)?.status
-  if (status !== 'pending' && status !== 'dispatched') {
-    pendingNoticesByDispatch.delete(dispatchId)
-  }
-}
 
 /** Only the exact whole-warning NOT_FOUND (code 404) failed turn on an Antigravity worker. */
 export function isAntigravityNotFoundTurn(
@@ -287,20 +270,14 @@ async function attemptAutoContinue(
         .catch(() => null)
       return 'superseded'
     }
-    if (recordContinued()) {
-      pendingNoticesByDispatch.delete(dispatchId)
-    } else {
-      pendingNoticesByDispatch.set(dispatchId, recordContinued)
+    if (!recordContinued()) {
       console.warn('[orchestration] antigravity worker auto-continue notice failed', dispatchId)
     }
     return 'continued'
   } catch (error) {
     if (error instanceof AlreadyContinuedThisTurnError) {
       // A prior attempt admitted this turn's continue but its notice may not have persisted yet.
-      if (recordContinued()) {
-        pendingNoticesByDispatch.delete(dispatchId)
-      } else {
-        pendingNoticesByDispatch.set(dispatchId, recordContinued)
+      if (!recordContinued()) {
         console.warn(
           '[orchestration] antigravity worker auto-continue notice retry failed',
           dispatchId
@@ -309,7 +286,6 @@ async function attemptAutoContinue(
       return 'already-continued-this-turn'
     }
     if (error instanceof ContinuationBudgetSpentError) {
-      flushPendingAutoContinueNotice(db, dispatchId)
       return 'budget-spent'
     }
     if (error instanceof FenceChangedError) {

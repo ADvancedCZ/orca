@@ -34,7 +34,6 @@ import '../../db/messages/mailbox-routing-page'
 import '../../db/dispatch-row-writer'
 import { escalateChatWorkerError } from './chat-worker-error-escalation'
 import { ANTIGRAVITY_NOT_FOUND_WARNING } from './chat-worker-not-found-continue'
-import { observeChatWorkerWorking } from './chat-worker-turn-stops'
 import { observeWorker } from './worker-presence-report'
 
 const COORDINATOR = testOrcaSessionId('8d2e4f60-1a3b-4c5d-9e7f-0a1b2c3d4e5f')
@@ -543,22 +542,13 @@ describe('supervised Antigravity NOT_FOUND (code 404) one-shot auto-continue', (
     await escalateChatWorkerError(second.failure, h.deps)
     expect(await h.hostContinuations()).toHaveLength(0)
 
-    // Once DB recovers and the continuation turn starts, the missed coordinator notice is delivered once.
+    // Once DB recovers, a second 404 escalates normally (no loop) and retrying turn-1 only writes its missing notice.
     failInsert = false
-    observeChatWorkerWorking(WORKER, h.deps)
-    observeChatWorkerWorking(WORKER, h.deps)
-    expect(await h.hostContinuations()).toHaveLength(0)
-    const afterRecovery = h.coordinatorMail()
-    expect(afterRecovery).toHaveLength(1)
-    expect(afterRecovery[0]!.type).toBe('status')
-    expect(afterRecovery[0]!.body).toContain('Orca continued this worker once automatically')
-
-    // A second 404 still escalates normally without sending a second continuation.
     await escalateChatWorkerError(second.failure, h.deps)
     expect(await h.hostContinuations()).toHaveLength(0)
     const mail = h.coordinatorMail()
-    expect(mail).toHaveLength(2)
-    expect(mail[1]!.type).toBe('escalation')
+    expect(mail).toHaveLength(1)
+    expect(mail[0]!.type).toBe('escalation')
   })
 
   it('withdraws auto-continue if unpaused coordinator mail is already queued ahead of it', async () => {

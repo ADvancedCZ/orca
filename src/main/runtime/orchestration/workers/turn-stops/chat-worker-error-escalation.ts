@@ -21,7 +21,6 @@ import {
 } from './worker-turn-stop-report'
 import {
   autoContinueReportId,
-  flushPendingAutoContinueNotice,
   isAntigravityNotFoundTurn,
   runAntigravityNotFoundContinue
 } from './chat-worker-not-found-continue'
@@ -152,7 +151,6 @@ export async function escalateChatWorkerError(
         ? await readChatWorkerUsageLimit(request.sessionId, request.id)
         : null
     for (const { dispatch, from } of targets) {
-      flushPendingAutoContinueNotice(db, dispatch.id)
       const dispatchCurrent = () => {
         const current = db.getDispatchContextById(dispatch.id)
         return (
