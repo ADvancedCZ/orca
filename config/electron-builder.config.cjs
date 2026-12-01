@@ -444,6 +444,7 @@ module.exports = {
     'out/main/orcad/orcad-local-serve-selection-entry.js',
     'out/main/orcad/instance-lock/orcad-stale-lock-reclaim.js',
     'out/main/orcad/profile-state/orcad-host-identity-reset.js',
+    'out/main/managed-server/orcad-serve-update-runtime.js',
     'out/main/chunks/**',
     'out/renderer/**',
     'out/mobile-web/**',
