@@ -1,3 +1,5 @@
+import { toast } from 'sonner'
+import { translate } from '@/i18n/i18n'
 import { defineFixture } from '../../../component-fixtures/component-fixture'
 import { createMembershipStore } from '../../../../../shared/collections/membership-store'
 import type { NativeChatMessage } from '../../../../../shared/native-chat/native-chat-types'
@@ -179,3 +181,22 @@ export const failed1_1280 = scene(1280, SCENES.failed1)
 export const stoppedMail320 = scene(320, SCENES.stoppedMail)
 export const longText320 = scene(320, SCENES.longText)
 export const longText1280 = scene(1280, SCENES.longText)
+
+// Clear left some messages behind: the toast a press shows then, over a stopped queue.
+function clearPartlyFailed(width: number) {
+  const base = scene(width, SCENES.stopped3)
+  return defineFixture({
+    ...base,
+    interact: async () => {
+      toast.error(
+        translate(
+          'components.native-chat.queuedMessages.clearPartlyFailed',
+          "Some queued messages couldn't be cleared."
+        )
+      )
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    }
+  })
+}
+export const clearPartlyFailed320 = clearPartlyFailed(320)
+export const clearPartlyFailed1280 = clearPartlyFailed(1280)
