@@ -316,7 +316,7 @@ export function resumeStructuredAgentQueue(
           !(await structuredQueueResumeHeldByUsageLimit(
             ctx.journal,
             params.envelope.sessionId,
-            context.usageLimitInForce
+            context.usageLimit
           )) && (await resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt))
       }
     }),

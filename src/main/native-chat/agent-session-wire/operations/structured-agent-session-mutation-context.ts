@@ -1,5 +1,5 @@
 import type { AgentChildWorkEvidence } from '../../../../shared/agent-status/child-work/agent-status-child-work-evidence'
-import type { HostUsageLimitCut } from '../recovery/structured-agent-session-usage-limit-chain'
+import type { UsageLimitResumeAuthority } from '../recovery/structured-agent-session-usage-limit-in-force'
 import type {
   AgentSessionMutationEnvelope,
   AgentSessionMutationResult
@@ -65,8 +65,8 @@ export type StructuredAgentSessionMutationContext = {
   stopAgent: (sessionId: string, ending: StructuredAgentSessionStopEnding) => Promise<void>
   /** Wake for row-free record-store gates; draft writes already notify through journal commits. */
   wakeQueuedDrain?: (sessionId: string) => void
-  /** The chat's usage-limit cut still stops it, so a Resume would send into the limit. */
-  usageLimitInForce?: (sessionId: string, cut: HostUsageLimitCut | null) => Promise<boolean>
+  /** What a Resume must respect of a usage limit, so it never sends into one. */
+  usageLimit?: UsageLimitResumeAuthority
   /** Abort provider waits from outside the serialization they block. */
   acquireAborts: Pick<StructuredAgentSessionAcquireAborts, 'abort' | 'begin' | 'captureOperations'>
   /** Advance on accepted child picks so earlier reports cannot persist stale values. */

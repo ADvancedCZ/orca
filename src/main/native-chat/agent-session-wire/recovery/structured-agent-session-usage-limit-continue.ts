@@ -10,7 +10,7 @@ import type { AgentSessionStatusSummary } from '../../../../shared/agent-session
 import { RestartContinuationSupersededError } from './structured-agent-session-restart-continuation'
 import { UsageLimitAccountHolds } from './structured-agent-session-usage-limit-account-hold'
 import { UsageLimitColdCuts } from './structured-agent-session-usage-limit-cold-cuts'
-import { usageLimitInForce } from './structured-agent-session-usage-limit-in-force'
+import { usageLimitResumeAuthority } from './structured-agent-session-usage-limit-in-force'
 import { publishedUsageLimitContinue } from './structured-agent-session-usage-limit-published'
 import { usageLimitContinueMutation } from './structured-agent-session-usage-limit-continue-message'
 import {
@@ -153,9 +153,8 @@ export class StructuredAgentSessionUsageLimitContinue {
     return publishedUsageLimitContinue(cut, hold, state)
   }
 
-  /** See usageLimitInForce: a Resume now would send into the limit. */
-  limitInForce = (id: string, read: HostUsageLimitCut | null): Promise<boolean> =>
-    usageLimitInForce(this.holds, this.deps.host, id, read, this.deps.now)
+  /** What a person's Resume must respect of this chat's limit. */
+  resumeAuthority = () => usageLimitResumeAuthority(this.holds, this.deps.host, this.deps.now)
 
   /** See usageLimitCutDisposition; the cut read as the journal stands now. */
   disposition = async (id: string, turnItemId: string): Promise<UsageLimitCutDisposition> => {

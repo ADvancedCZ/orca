@@ -44,7 +44,7 @@ type Inputs = {
   attachContext: () => StructuredAgentSessionAttachContext
   /** Read per call: the usage-limit sweep starts after the first context is made. */
   host: Pick<StructuredAgentSessionHost, 'serialize'> & {
-    usageLimitContinue?: Pick<StructuredAgentSessionUsageLimitContinue, 'limitInForce'>
+    usageLimitContinue?: Pick<StructuredAgentSessionUsageLimitContinue, 'resumeAuthority'>
   }
   trackProviderOperation: NonNullable<
     StructuredAgentSessionMutationContext['trackProviderOperation']
@@ -101,8 +101,13 @@ export function createStructuredAgentSessionHostMutationContext(
     wakeDelivery: (sessionId) => input.conversationDelivery.loop.wake(sessionId),
     stopAgent: (sessionId, ending) => input.lifetime.stopAgent(sessionId, ending),
     wakeQueuedDrain: (sessionId) => input.queued.drain.schedule(sessionId),
-    usageLimitInForce: (sessionId, cut) =>
-      input.host.usageLimitContinue?.limitInForce(sessionId, cut) ?? Promise.resolve(false),
+    usageLimit: {
+      inForce: (sessionId, cut) =>
+        input.host.usageLimitContinue?.resumeAuthority().inForce(sessionId, cut) ??
+        Promise.resolve(false),
+      settled: (sessionId) =>
+        input.host.usageLimitContinue?.resumeAuthority().settled(sessionId) ?? true
+    },
     acquireAborts: input.runtimeState.acquireAborts,
     now: input.now
   }
