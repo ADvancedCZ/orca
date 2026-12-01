@@ -23,22 +23,19 @@ const FIRST_PROMPT = 'a0000000-1111-4111-8111-111111111111'
 const NEXT_PROMPT = 'a0000000-2222-4222-8222-222222222222'
 const RELAY = 'wsl:Ubuntu'
 
-function setupReconnect(confirmsModelWaitTurnEnd?: () => boolean) {
+function setupReconnect() {
   const host = createHookListenerState()
   const server = new AgentHookServer()
   const waits: TerminalModelWait[] = []
-  let clearedStalls = 0
+  const clearStall = vi.fn()
   server.setTerminalPaneLifecycle({
     ownsProcess: () => true,
     isStopping: () => false,
     isReversibleStop: () => false,
     isPlaced: () => true,
-    confirmsModelWaitTurnEnd,
     modelWaitElapsed: async (_paneKey, wait) => {
       if (waits.length === 0) {
-        wait.onCleared?.(() => {
-          clearedStalls += 1
-        })
+        wait.onCleared?.(clearStall)
       }
       waits.push(wait)
       return true
@@ -59,20 +56,14 @@ function setupReconnect(confirmsModelWaitTurnEnd?: () => boolean) {
     }
     return buildRelayHookEnvelope(event, 'claude')
   }
-  const live = (fields: Record<string, unknown>, listener = host) => {
-    server.ingestRemote(buildEnvelope(fields, listener), RELAY)
+  const live = (fields: Record<string, unknown>) => {
+    server.ingestRemote(buildEnvelope(fields), RELAY)
   }
   const replay = (envelope: ReturnType<typeof buildRelayHookEnvelope>) => {
     server.beginRemoteRelaySession(RELAY)
     server.ingestRemote({ ...envelope, isReplay: true }, RELAY)
   }
-  return {
-    buildEnvelope,
-    live,
-    replay,
-    waits,
-    clearedStalls: () => clearedStalls
-  }
+  return { buildEnvelope, clearStall, live, replay, waits }
 }
 
 const LONG_TOOL = {
@@ -81,10 +72,11 @@ const LONG_TOOL = {
   tool_input: { command: 'sleep 900' }
 }
 
-it('keeps a replayed tool out of model time and waits a full interval after its completion', async () => {
+it('keeps the original wait clock while reconnect replay restores a running tool and its completion', async () => {
   const { buildEnvelope, live, replay, waits } = setupReconnect()
   live({ hook_event_name: 'UserPromptSubmit', prompt: 'Run a long command' })
   live({ hook_event_name: 'PostToolBatch' })
+  const since = Date.now()
   await vi.advanceTimersByTimeAsync(1000)
   replay(buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL }))
 
@@ -92,16 +84,13 @@ it('keeps a replayed tool out of model time and waits a full interval after its 
   expect(waits).toHaveLength(0)
 
   replay(buildEnvelope({ hook_event_name: 'PostToolUse', ...LONG_TOOL }))
-  const toolEnd = Date.now()
-  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS - 1)
-  expect(waits).toHaveLength(0)
-  await vi.advanceTimersByTimeAsync(1)
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
   expect(waits).toHaveLength(1)
-  expect(waits[0]).toMatchObject({ since: toolEnd, toolMaybeOpen: false })
+  expect(waits[0]).toMatchObject({ since, toolMaybeOpen: false })
 })
 
 it('keeps a nested Claude replay out of the lead wait even while its tool set is empty', async () => {
-  const { buildEnvelope, clearedStalls, live, replay, waits } = setupReconnect()
+  const { buildEnvelope, clearStall, live, replay, waits } = setupReconnect()
   live({ hook_event_name: 'UserPromptSubmit', prompt: 'Wait for my tool' })
   const childStart = buildEnvelope(
     { hook_event_name: 'PreToolUse', session_id: 'nested-session', ...LONG_TOOL },
@@ -115,13 +104,13 @@ it('keeps a nested Claude replay out of the lead wait even while its tool set is
 
   replay(buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL }))
   expect(waits[0].stillWaiting()).toBe(false)
-  expect(clearedStalls()).toBe(0)
+  expect(clearStall).toHaveBeenCalledTimes(0)
 
   replay({ ...childStart, hookEventName: 'PostToolUse' })
   await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
   expect(waits).toHaveLength(2)
   expect(waits[1].toolMaybeOpen).toBe(true)
-  expect(clearedStalls()).toBe(0)
+  expect(clearStall).toHaveBeenCalledTimes(0)
 })
 
 it('does not reopen an ended turn or attach its tool replay to the next turn', async () => {
@@ -139,78 +128,6 @@ it('does not reopen an ended turn or attach its tool replay to the next turn', a
   await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
   expect(waits).toHaveLength(1)
   expect(waits[0].toolMaybeOpen).toBe(false)
-})
-
-it('observes a worker whose prompt first reached the desktop as a relay replay', async () => {
-  const { buildEnvelope, replay, waits } = setupReconnect()
-  replay(buildEnvelope({ hook_event_name: 'UserPromptSubmit', prompt: 'Run while reconnecting' }))
-
-  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
-  expect(waits).toHaveLength(1)
-})
-
-it('accepts tool replay for a turn first seen live without a turn-open signal', async () => {
-  const { buildEnvelope, live, replay, waits } = setupReconnect()
-  live({ hook_event_name: 'UserPromptSubmit', prompt: 'Previous turn' })
-  const restartedHost = createHookListenerState()
-  replay(
-    buildEnvelope(
-      { hook_event_name: 'UserPromptSubmit', prompt_id: NEXT_PROMPT, prompt: 'Next turn' },
-      restartedHost
-    )
-  )
-  live(
-    {
-      hook_event_name: 'PostToolUse',
-      prompt_id: NEXT_PROMPT,
-      ...LONG_TOOL,
-      tool_use_id: 'tool-done'
-    },
-    restartedHost
-  )
-  replay(
-    buildEnvelope(
-      { hook_event_name: 'PreToolUse', prompt_id: NEXT_PROMPT, ...LONG_TOOL },
-      restartedHost
-    )
-  )
-
-  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
-  expect(waits[0]?.toolMaybeOpen).toBe(true)
-})
-
-it('retires recovered tool IDs on batch replay even when individual completions were lost', async () => {
-  const { buildEnvelope, live, replay, waits } = setupReconnect()
-  live({ hook_event_name: 'UserPromptSubmit', prompt: 'Run a batch' })
-  live({ hook_event_name: 'PostToolBatch' })
-  for (let index = 0; index < 20; index += 1) {
-    const id = `tool-batch-${index}`
-    replay(buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL, tool_use_id: id }))
-    replay(
-      buildEnvelope({
-        hook_event_name: 'PostToolBatch',
-        tool_calls: [{ tool_use_id: id }]
-      })
-    )
-    replay(buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL, tool_use_id: id }))
-  }
-  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
-  expect(waits[0]?.toolMaybeOpen).toBe(false)
-})
-
-it('keeps a recorded stall until a replayed turn end is confirmed by the terminal', async () => {
-  let screenShowsDone = false
-  const { buildEnvelope, clearedStalls, live, replay } = setupReconnect(() => screenShowsDone)
-  live({ hook_event_name: 'UserPromptSubmit', prompt: 'Wait for a result' })
-  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
-  const stop = buildEnvelope({ hook_event_name: 'Stop' })
-  replay(stop)
-  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
-  expect(clearedStalls()).toBe(0)
-
-  screenShowsDone = true
-  replay(stop)
-  expect(clearedStalls()).toBe(1)
 })
 
 it('routes WSL-relayed Claude hooks through server-model-wait and clears on Stop', async () => {

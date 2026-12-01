@@ -1,5 +1,3 @@
-import { wslHookRelayEndpointFilePath } from '../../../../shared/agent-hook-listener/transport/wsl-hook-relay-contract'
-
 export type PosixHookEmptyPayloadPolicy = 'exit' | 'empty-object'
 
 // Use the default PATH to drain stdin on stripped-PATH/NixOS hosts and avoid repo-local cat.
@@ -113,22 +111,11 @@ export function buildPosixHookSpoolLines(source: string, eventNameVar?: string):
     source,
     '")" "$spool_now" "$(spool_json_escape "${orca_agent_process:-}")" "$(spool_json_escape "${orca_tmux_pane:-}")" "$spool_payload"; } >> "$spool_file" 2>/dev/null || :'
   )
-  const toolHookPattern =
-    '*\'"PreToolUse"\'*|*\'"PostToolUse"\'*|*\'"PostToolUseFailure"\'*|*\'"hook_event_name":"PostToolBatch"\'*|*\'"hook_event_name": "PostToolBatch"\'*'
-  const onToolHook =
-    source === 'claude'
-      ? [
-          `    case "\${ORCA_AGENT_HOOK_ENDPOINT:-}" in *${wslHookRelayEndpointFilePath('', '*')}) ;; *) return 0 ;; esac`,
-          `    payload=$(printf '%s' "$payload" | command -p python3 -c '${CLAUDE_SPOOL_TOOL_IDENTITY}' 2>/dev/null) || return 0`
-        ]
-      : ['    return 0']
   return [
     'spool_hook_event() {',
-    ...(eventNameVar
-      ? [
-          `  case "\${${eventNameVar}:-}" in PreToolUse|PostToolUse|PostToolUseFailure|PostToolBatch) return 0 ;; esac`
-        ]
-      : ['  case "$payload" in', `  ${toolHookPattern})`, ...onToolHook, '    ;;', '  esac']),
+    eventNameVar
+      ? `  case "\${${eventNameVar}:-}" in PreToolUse|PostToolUse|PostToolUseFailure|PostToolBatch) return 0 ;; esac`
+      : '  case "$payload" in *\'"PreToolUse"\'*|*\'"PostToolUse"\'*|*\'"PostToolUseFailure"\'*|*\'"hook_event_name":"PostToolBatch"\'*|*\'"hook_event_name": "PostToolBatch"\'*) return 0 ;; esac',
     '  [ -n "${ORCA_AGENT_HOOK_ENDPOINT:-}" ] || return 0',
     // Stale endpoint variables outside Orca must not accumulate unattributed spool records.
     '  [ -n "${ORCA_PANE_KEY:-}" ] || return 0',
@@ -156,20 +143,6 @@ export function buildPosixHookSpoolLines(source: string, eventNameVar?: string):
     '}'
   ]
 }
-
-// Tool arguments and responses can contain secrets and are unnecessary for replay.
-const CLAUDE_SPOOL_TOOL_IDENTITY = [
-  'import json, sys',
-  'event = json.load(sys.stdin)',
-  'name = event["hook_event_name"]',
-  'if name not in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch"):',
-  '    sys.exit(1)',
-  'fields = ("hook_event_name", "session_id", "prompt_id", "tool_use_id", "tool_name", "agent_id", "agent_type")',
-  'identity = {key: event[key] for key in fields if isinstance(event.get(key), str)}',
-  'if name == "PostToolBatch" and isinstance(event.get("tool_calls"), list):',
-  '    identity["tool_calls"] = [{"tool_use_id": call["tool_use_id"]} for call in event["tool_calls"] if isinstance(call, dict) and isinstance(call.get("tool_use_id"), str)]',
-  'print(json.dumps(identity, separators=(",", ":")))'
-].join('\n')
 
 // Windows searches the worktree before PATH; never give hook payloads to a repo-local executable.
 export const WINDOWS_HOOK_STDIN_READER = '"%SystemRoot%\\System32\\more.com"'

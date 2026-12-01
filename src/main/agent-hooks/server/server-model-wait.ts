@@ -4,14 +4,6 @@ import { PaneTimers } from './program-status/pane-timers'
 import { AgentHookServerIngestNormalization } from './server-ingest-normalization'
 import type { IncomingAgentHookEvent, NormalizedLocalHook } from './server-types'
 import { isValidPaneKey, paneCacheKeyMatchesTab } from './server-status-identity'
-import {
-  applyModelWaitToolUse,
-  canRestoreModelWait,
-  finishModelWaitBatch,
-  matchesModelWaitTurn,
-  restoreModelWaitTools,
-  type PaneModelWait
-} from './server-model-wait-tools'
 
 /** Model time, the stopwatch Claude's hooks can keep: a turn is open, no lead tool runs, no one is asked. */
 export type TerminalModelWait = {
@@ -35,7 +27,25 @@ export type TerminalModelWait = {
 
 export const TERMINAL_MODEL_WAIT_MS = 10 * 60_000
 
+type PaneModelWait = {
+  paneKey: string
+  tools: Set<string>
+  since: number
+  turnKey: string
+  /** The lead's Claude session: a nested `claude -p` in its Bash tool shares the pane key. */
+  session?: string
+  connectionId?: string | null
+  providerPromptId?: string
+  hostTurnRevision?: string
+  transcriptPath?: string
+  /** The stretch (its `since`) whose transcript was read. */
+  transcriptReadSince?: number
+  /** Disposer for this pane's recorded model-wait stall entry, if any. */
+  clearStall?: () => void
+}
+
 const TURN_ENDS = new Set(['Stop', 'StopFailure', 'SessionEnd'])
+const TOOL_ENDS = new Set(['PostToolUse', 'PostToolUseFailure'])
 
 /** Terminal Claude's model time, from its own hooks: every hook restarts one pane timer. When it
  *  runs out while the pane's row is working and no lead tool is open, the terminal lifecycle reads
@@ -77,26 +87,22 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
       this.observeModelWaitHook(event, name)
       return
     }
-    const paneKey = this.resolvePaneKeyAlias(event.paneKey)
-    const wait = this.modelWaits.get(paneKey)
-    if (!wait) {
-      if (canRestoreModelWait(event, this.state.lastStatusByPaneKey.get(paneKey))) {
-        this.observeModelWaitHook(event, name)
-      }
-      return
-    }
-    if (!matchesModelWaitTurn(wait, event)) {
-      return
-    }
-    if (TURN_ENDS.has(name)) {
-      if (name === 'SessionEnd') {
-        this.batchingPanes.delete(paneKey)
-      }
-      if (!wait.clearStall || this.terminalPaneLifecycle?.confirmsModelWaitTurnEnd?.(paneKey)) {
-        this.endModelWait(paneKey)
-      }
-    } else {
-      restoreModelWaitTools(wait, event, name)
+    // A reconnect can repair tool evidence for an open turn without advancing its clock.
+    const wait = this.modelWaits.get(this.resolvePaneKeyAlias(event.paneKey))
+    const { providerPromptId, hostTurnRevision } = event
+    const session = event.providerSession?.id
+    if (
+      wait &&
+      event.toolAgentId === undefined &&
+      event.toolUseId !== undefined &&
+      session !== undefined &&
+      wait.session === session &&
+      wait.connectionId === event.connectionId &&
+      (providerPromptId !== undefined && wait.providerPromptId !== undefined
+        ? providerPromptId === wait.providerPromptId
+        : hostTurnRevision !== undefined && hostTurnRevision === wait.hostTurnRevision)
+    ) {
+      this.applyToolUse(wait, name, event.toolUseId)
     }
   }
 
@@ -123,37 +129,41 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
     const wait = this.startModelWait(paneKey, now)
     clearWaitStall(wait)
     wait.since = now
-    wait.replayedToolEndAt = undefined
     if (!lead) {
       return
     }
     const newTurn =
       name === 'UserPromptSubmit' ||
       event.opensTurn === true ||
-      (name !== 'UserPromptSubmit:late' &&
-        event.providerPromptId !== undefined &&
-        wait.providerPromptId !== undefined &&
-        event.providerPromptId !== wait.providerPromptId) ||
       (session !== undefined && wait.session !== undefined && session !== wait.session)
     wait.connectionId = event.connectionId
     wait.session = session ?? wait.session
     wait.transcriptPath = event.providerSession?.transcriptPath ?? wait.transcriptPath
     if (newTurn) {
       wait.tools.clear()
-      wait.settledToolIds = undefined
       wait.turnKey = `${paneKey}:${now}`
       wait.providerPromptId = undefined
       wait.hostTurnRevision = undefined
     }
     wait.providerPromptId ??= event.providerPromptId
-    if (name !== 'UserPromptSubmit:late') {
-      wait.hostTurnRevision = event.hostTurnRevision ?? wait.hostTurnRevision
-    }
+    wait.hostTurnRevision ??= event.hostTurnRevision
     if (name === 'PostToolBatch') {
-      finishModelWaitBatch(wait)
+      wait.tools.clear()
       this.batchingPanes.add(paneKey)
     } else {
-      applyModelWaitToolUse(wait, name, event.toolUseId)
+      this.applyToolUse(wait, name, event.toolUseId)
+    }
+  }
+
+  private applyToolUse(wait: PaneModelWait, name: string, toolUseId?: string): void {
+    if (name === 'PreToolUse') {
+      wait.tools.add(toolUseId ?? '')
+    } else if (TOOL_ENDS.has(name)) {
+      if (toolUseId === undefined) {
+        wait.tools.clear()
+      } else {
+        wait.tools.delete(toolUseId)
+      }
     }
   }
 
@@ -259,51 +269,45 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
       this.modelWaitTimers.deferUnlessPending(paneKey, delayMs, (key) => {
         void this.modelWaitElapsed(key)
       })
-    const { since: hookSince, toolReplayRevision } = wait
-    const since = wait.clearStall ? hookSince : Math.max(hookSince, wait.replayedToolEndAt ?? 0)
-    const remaining = since + TERMINAL_MODEL_WAIT_MS - Date.now()
+    const remaining = wait.since + TERMINAL_MODEL_WAIT_MS - Date.now()
     if (remaining > 0) {
       rearm(remaining)
       return
     }
     // Waiting on a person, or at rest: the next hook starts the stopwatch again.
     // A background task keeps the row working (monitoring) after the lead's turn is done.
-    const row = this.state.lastStatusByPaneKey.get(paneKey)
-    if (
-      (row?.isReplay !== true || matchesModelWaitTurn(wait, row)) &&
-      (row?.payload.state !== 'working' || row.payload.workingMode === 'monitoring')
-    ) {
-      if (!wait.clearStall || row?.isReplay !== true) {
-        this.endModelWait(paneKey)
-      }
-      return
+    const status = this.state.lastStatusByPaneKey.get(paneKey)?.payload
+    if (status?.state !== 'working' || status.workingMode === 'monitoring') {
+      return this.endModelWait(paneKey)
     }
     if (wait.tools.size > 0 && this.batchingPanes.has(paneKey)) {
       rearm(TERMINAL_MODEL_WAIT_MS)
       return
     }
+    const { since } = wait
+    const toolCount = wait.tools.size
     const check = this.terminalPaneLifecycle?.modelWaitElapsed
     const keep = check
       ? await check(paneKey, {
           since,
           turnKey: wait.turnKey,
-          toolMaybeOpen: wait.tools.size > 0,
+          toolMaybeOpen: toolCount > 0,
           stillWaiting: () =>
             this.modelWaits.get(wait.paneKey) === wait &&
-            wait.since === hookSince &&
-            wait.toolReplayRevision === toolReplayRevision,
+            wait.since === since &&
+            wait.tools.size === toolCount,
           toolSeenRunning: () => {
             clearWaitStall(wait)
             wait.since = Date.now()
           },
           ...(wait.transcriptPath ? { transcriptPath: wait.transcriptPath } : {}),
           firstTranscriptLook: () => {
-            const first = wait.transcriptReadSince !== since
-            wait.transcriptReadSince = since
+            const first = wait.transcriptReadSince !== wait.since
+            wait.transcriptReadSince = wait.since
             return first
           },
           onCleared: (clear) => {
-            if (this.modelWaits.get(wait.paneKey) !== wait || wait.since !== hookSince) {
+            if (this.modelWaits.get(wait.paneKey) !== wait || wait.since !== since) {
               clear()
               return
             }
