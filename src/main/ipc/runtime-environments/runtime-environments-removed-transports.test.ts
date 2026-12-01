@@ -25,8 +25,11 @@ const { getPathMock, reads, browserHosts } = vi.hoisted(() => {
     count: number
     settled: number
     failWithout: string | null
+    /** Sampled when the fault fires, to prove the server was still held at that read. */
+    probe: (() => boolean) | null
+    faulted: { settled: number; held: boolean } | null
     gate: Promise<void> | null
-  } = { count: 0, settled: 0, failWithout: null, gate: null }
+  } = { count: 0, settled: 0, failWithout: null, probe: null, faulted: null, gate: null }
   return { getPathMock: vi.fn(), reads: readState, browserHosts: hosts }
 })
 vi.mock('electron', () => ({
@@ -49,6 +52,7 @@ vi.mock('./catalog/runtime-environment-saved-ids', async (importOriginal) => {
           // Fails the first read that sees this server gone, as a transient worker error would.
           if (saved && reads.failWithout !== null && !saved.has(reads.failWithout)) {
             reads.failWithout = null
+            reads.faulted = { settled: reads.settled, held: reads.probe?.() ?? false }
             return null
           }
           return saved
@@ -152,6 +156,8 @@ import { getPairedRuntimeBrowserClientRouteIdentity } from '../../browser/client
 
 import { publishRuntimeEnvironmentCatalogChanged } from './catalog/runtime-environment-catalog-broadcast'
 import { RemoteRuntimeSharedControlConnection } from '../../../shared/remote-runtime/control/remote-runtime-shared-control-connection'
+import { onRuntimeEnvironmentTransportPublished } from './connections/runtime-environment-transport-publication'
+import { getOwnedRuntimeEnvironmentStatusOwner } from './connections/runtime-environment-request-connections'
 
 const userDataPath = mkdtempSync(join(tmpdir(), 'orca-removed-desktop-'))
 getPathMock.mockReturnValue(userDataPath)
@@ -195,6 +201,29 @@ const readd = (id: string, pairingRevision: number): void => {
   saved.set(id, pairingRevision)
   write()
 }
+// One more registry change and the pass it starts, so anything a later pass would do has happened.
+let nudges = 0
+const nudge = async (): Promise<void> => {
+  const before = reads.settled
+  saved.set(`nudge-${++nudges}`, undefined)
+  write()
+  await afterNextRead(before)
+}
+// Opens the re-added server's socket, then uses it again after a later pass: a live cached socket
+// is reused, so it publishes once; a retired one would be replaced and publish again.
+const expectReplacementSocketSurvives = async (id: string): Promise<void> => {
+  let published = 0
+  const stop = onRuntimeEnvironmentTransportPublished((environmentId) => {
+    published += environmentId === id ? 1 : 0
+  })
+  fixture.dial(id)
+  await nudge()
+  fixture.dial(id)
+  await nextTurn()
+  stop()
+  expect(published).toBe(1)
+  expect(fixture.held().has(id)).toBe(true)
+}
 
 beforeAll(async () => {
   useUserDataPath()
@@ -221,9 +250,13 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
 
     // The read that sees the removal fails; nothing writes the registry again.
     reads.failWithout = 'quiet'
+    reads.probe = () => fixture.held().has('quiet')
     remove('quiet')
 
     await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(false), { timeout: 5_000 })
+    // That read did see the removal and fail while the server was held; a later read retired it.
+    expect(reads.faulted?.held).toBe(true)
+    expect(reads.settled).toBeGreaterThan(reads.faulted?.settled ?? Infinity)
     expect(fixture.held().has(fixture.keptId)).toBe(true)
   })
 
@@ -341,11 +374,14 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
       timeout: 5_000
     })
     closeSpy.mockRestore()
+    await expectReplacementSocketSurvives('child')
     stopFirst()
     stopSecond()
   })
 
   it('closes an old socket whose close failed while its browser release is held, with no further write', async () => {
+    // A settled pass first, so no retry left armed by earlier cases can do the recovery here.
+    await nudge()
     await browserHosts.start('stuck', 1)
     const release = held()
     browserHosts.gates.set('close:stuck@1', release)
@@ -375,11 +411,8 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     closeSpy.mockRestore()
     release.release()
 
-    const before = reads.settled
     readd('stuck', 2)
-    fixture.dial('stuck')
-    await afterNextRead(before)
-    expect(fixture.held().has('stuck')).toBe(true)
+    await expectReplacementSocketSurvives('stuck')
   })
 
   it("settles Settings' Remove only with the browser release, rejecting with its failure", async () => {
@@ -389,13 +422,20 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     const close = held()
     browserHosts.gates.set(`close:${fixture.keptId}@1`, close)
     let settled = false
+    const retiredOwner = getOwnedRuntimeEnvironmentStatusOwner(fixture.keptId)
+    expect(retiredOwner).toBeDefined()
     const invalidation = invalidateRuntimeEnvironmentTransport(fixture.keptId).finally(() => {
       settled = true
     })
-    // Retirement drops the status owner at once; reactivation brings a new one back.
-    await vi.waitFor(() => expect(fixture.held().has(fixture.keptId)).toBe(true), {
-      timeout: 5_000
-    })
+    // Retirement drops the status owner at once; reactivation installs a new one.
+    await vi.waitFor(
+      () => {
+        const owner = getOwnedRuntimeEnvironmentStatusOwner(fixture.keptId)
+        expect(owner).toBeDefined()
+        expect(owner).not.toBe(retiredOwner)
+      },
+      { timeout: 5_000 }
+    )
     await nextTurn()
     expect(settled).toBe(false)
 

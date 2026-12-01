@@ -7,7 +7,13 @@ import type * as SavedIds from './runtime-environment-saved-ids'
 
 const { getPathMock, reads } = vi.hoisted(() => ({
   getPathMock: vi.fn(),
-  reads: { settled: 0, failWithout: null as string | null }
+  reads: {
+    settled: 0,
+    failWithout: null as string | null,
+    // Sampled when the fault fires, to prove the server was still held at that read.
+    probe: null as (() => boolean) | null,
+    faulted: null as { settled: number; held: boolean } | null
+  }
 }))
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
@@ -26,6 +32,7 @@ vi.mock('./runtime-environment-saved-ids', async (importOriginal) => {
         // Fails the first read that sees this server gone, as a transient worker error would.
         if (saved && reads.failWithout !== null && !saved.has(reads.failWithout)) {
           reads.failWithout = null
+          reads.faulted = { settled: reads.settled, held: reads.probe?.() ?? false }
           return null
         }
         return saved
@@ -70,9 +77,13 @@ describe('headless serve: a server removed outside the app stops redialing', () 
     await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(true), { timeout: 5_000 })
 
     reads.failWithout = 'quiet'
+    reads.probe = () => fixture.held().has('quiet')
     fixture.save([{ id: fixture.keptId }])
 
     await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(false), { timeout: 5_000 })
+    // That read did see the removal and fail while the server was held; a later read retired it.
+    expect(reads.faulted?.held).toBe(true)
+    expect(reads.settled).toBeGreaterThan(reads.faulted?.settled ?? Infinity)
   })
 
   it('retires a transport that publishes after the removal scan, with no further write', async () => {
