@@ -1,6 +1,5 @@
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react'
 import { useNativeChatOrcaStopView } from '../messages/notices/native-chat-orca-stop-context'
-import { useNativeChatUsageLimitWaiting } from '../usage/use-native-chat-usage-limit-waiting'
 import {
   createMembershipStore,
   type MembershipStore
@@ -48,7 +47,7 @@ export function NativeChatWaitingAgentMailActions({
   const actions = useContext(NativeChatWaitingAgentMailContext)
   const ref = useRef<HTMLSpanElement>(null)
   // A usage limit still in force: Send would fail at once, so the row keeps only Edit and Delete.
-  const sendHidden = useNativeChatUsageLimitWaiting(useNativeChatOrcaStopView())
+  const sendHidden = useNativeChatOrcaStopView().usageLimitSendHeld === true
   const store = actions?.editable ?? NOT_EDITABLE
   const readEditable = (): boolean => store.has(queuedMessageId)
   const editable = useSyncExternalStore(store.subscribe, readEditable, readEditable)

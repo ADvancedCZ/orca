@@ -8,7 +8,6 @@ import {
 } from '../pane/dock/native-chat-dock-joined-card'
 import { NativeChatUsageLimitCard } from './NativeChatUsageLimitCard'
 import { NativeChatUsageLimitShownProvider } from './native-chat-usage-limit-shown-context'
-import { useNativeChatUsageLimitWaiting } from './use-native-chat-usage-limit-waiting'
 import type { UsageLimitDockFocusController } from './native-chat-usage-limit-dock-focus'
 import {
   finishUsageLimitDockLeave,
@@ -164,8 +163,7 @@ export function NativeChatUsageLimitDock({
   const joined = useMemo(() => ({ target: joinTo, card }), [joinTo, card])
   const active = nextState.phase === 'active'
   const autoResumes = view.usageLimitAutoContinue?.kind === 'scheduled'
-  const limit = shown?.failure.kind === 'usageLimitReached' ? shown.failure.usageLimit : undefined
-  const waiting = useNativeChatUsageLimitWaiting(view, limit?.resetsAt)
+  const waiting = view.usageLimitSendHeld === true
   const limitShown = useMemo(
     () => (active ? { autoResumes, waiting } : null),
     [active, autoResumes, waiting]

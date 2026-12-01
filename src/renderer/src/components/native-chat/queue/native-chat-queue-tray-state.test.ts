@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import { nativeChatQueueTrayState } from './native-chat-queue-tray-state'
 import {
-  queuedMessagesClearIds,
+  queuedMessagesClearTargets,
   type QueuedMessageCard
 } from '../../../../../shared/agent-session/view/structured-agent-session-queued-cards'
 import { composerQueuedCards } from '../../../../../shared/agent-session/view/structured-agent-session-waiting-agent-mail'
@@ -60,14 +60,32 @@ it('names why other pauses hold the queue, and keeps a newer host reason as a pl
 const card = (messageId: string, hold: QueuedMessageCard['hold'] = 'turn') => ({ messageId, hold })
 // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: composerQueuedCards reads only queuedMessageId.
 const mailRow = (id: string) => ({ queuedMessageId: id }) as NativeChatMessage
+const idle = { editing: false, inFlight: new Set<string>() }
 
-it('Clear deletes only what the tray shows, never mail the transcript draws', () => {
-  const held = [card('mail'), card('mine'), card('edited-mail'), card('on-its-way', 'sending')]
+it('Clear takes every card the tray holds, never mail the transcript draws', () => {
+  const held = [card('mail'), card('mine'), card('folded'), card('edited-mail')]
   const mail = [mailRow('mail'), mailRow('edited-mail')]
-  expect(queuedMessagesClearIds(composerQueuedCards(held, mail, undefined).cards)).toEqual(['mine'])
-  // Mail open in the tray's editor is the tray's to clear.
-  expect(queuedMessagesClearIds(composerQueuedCards(held, mail, 'edited-mail').cards)).toEqual([
-    'mine',
-    'edited-mail'
-  ])
+  expect(
+    queuedMessagesClearTargets(composerQueuedCards(held, mail, undefined).cards, idle)
+  ).toEqual({ messageIds: ['mine', 'folded'], capable: true })
+})
+
+it('Clear waits while an editor is open, a card is sending or acted on, or the tray is empty', () => {
+  const mail = [mailRow('mail')]
+  const hosting = composerQueuedCards([card('mail'), card('mine')], mail, 'mail').cards
+  expect(queuedMessagesClearTargets(hosting, { ...idle, editing: true }).capable).toBe(false)
+  // Once the editor closes the mail goes back to the transcript, and Clear leaves it there.
+  expect(
+    queuedMessagesClearTargets(
+      composerQueuedCards([card('mail'), card('mine')], mail, undefined).cards,
+      idle
+    )
+  ).toEqual({ messageIds: ['mine'], capable: true })
+  expect(queuedMessagesClearTargets([card('mine'), card('next', 'sending')], idle).capable).toBe(
+    false
+  )
+  expect(
+    queuedMessagesClearTargets([card('mine')], { ...idle, inFlight: new Set(['mine']) }).capable
+  ).toBe(false)
+  expect(queuedMessagesClearTargets([], idle).capable).toBe(false)
 })

@@ -102,7 +102,7 @@ export function createStructuredAgentSessionHostMutationContext(
     stopAgent: (sessionId, ending) => input.lifetime.stopAgent(sessionId, ending),
     wakeQueuedDrain: (sessionId) => input.queued.drain.schedule(sessionId),
     usageLimitInForce: (sessionId, cut) =>
-      input.host.usageLimitContinue?.limitInForce(sessionId, cut) ?? false,
+      input.host.usageLimitContinue?.limitInForce(sessionId, cut) ?? Promise.resolve(false),
     acquireAborts: input.runtimeState.acquireAborts,
     now: input.now
   }

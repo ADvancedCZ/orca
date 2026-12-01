@@ -27,7 +27,7 @@ import type { StructuredAgentSessionPendingSend } from '../session/structured/de
 import {
   headSteerableQueuedMessageCard,
   projectQueuedMessageCards,
-  queuedMessagesClearIds,
+  queuedMessagesClearTargets,
   type QueuedMessageCard
 } from '../../../../../shared/agent-session/view/structured-agent-session-queued-cards'
 import { useStructuredAgentSessionWaitingAgentMail } from './use-structured-agent-session-waiting-agent-mail'
@@ -165,11 +165,11 @@ export function useStructuredAgentSessionQueuedMessages(args: {
     args.editTransport,
     capturePresentation
   )
-  // Clear takes only what the tray shows: agent mail the transcript draws stays, with its own Delete.
-  const shownRef = useRef(cards)
+  // Clear takes only what the tray holds: agent mail the transcript draws stays, with its own Delete.
+  const shownRef = useRef({ cards, editing: editingMessageId !== undefined })
   useEffect(() => {
-    shownRef.current = cards
-  }, [cards])
+    shownRef.current = { cards, editing: editingMessageId !== undefined }
+  }, [cards, editingMessageId])
 
   // Kept with the chat tab: a view released mid-request returns still excluding what that request holds.
   // Read synchronously, so same-frame double clicks and chords are refused before disabled state renders.
@@ -267,12 +267,17 @@ export function useStructuredAgentSessionQueuedMessages(args: {
     [inFlight]
   )
 
-  const clearCapable = !cards.some(
-    (card) => card.hold === 'sending' || inFlight.has(card.messageId)
-  )
+  const editingNow = editingMessageId !== undefined
+  const clearCapable = queuedMessagesClearTargets(cards, { editing: editingNow, inFlight }).capable
   const clear = useCallback(async (): Promise<boolean> => {
-    const messageIds = queuedMessagesClearIds(shownRef.current)
-    if (!clearCapable || messageIds.length === 0) {
+    // Decided again at the press, from what the tray holds now.
+    const { cards: shown, editing: editingShown } = shownRef.current
+    const targets = queuedMessagesClearTargets(shown, {
+      editing: editingShown,
+      inFlight: readInFlight()
+    })
+    const { messageIds, capable } = targets
+    if (!capable) {
       return false
     }
     const isCurrent = capturePresentation()
@@ -313,7 +318,7 @@ export function useStructuredAgentSessionQueuedMessages(args: {
         results.every((result) => result.status === 'fulfilled' && result.value.kind === 'done')
       )
     })
-  }, [admit, capturePresentation, clearCapable, run])
+  }, [admit, capturePresentation, readInFlight, run])
 
   return {
     cards: reordered.cards,

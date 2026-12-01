@@ -154,8 +154,8 @@ export class StructuredAgentSessionUsageLimitContinue {
   }
 
   /** See usageLimitInForce: a Resume now would send into the limit. */
-  limitInForce = (id: string, read: HostUsageLimitCut | null): boolean =>
-    usageLimitInForce(this.holds, id, read, this.deps.now())
+  limitInForce = (id: string, read: HostUsageLimitCut | null): Promise<boolean> =>
+    usageLimitInForce(this.holds, this.deps.host, id, read, this.deps.now)
 
   /** See usageLimitCutDisposition; the cut read as the journal stands now. */
   disposition = async (id: string, turnItemId: string): Promise<UsageLimitCutDisposition> => {

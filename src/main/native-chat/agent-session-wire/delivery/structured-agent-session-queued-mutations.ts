@@ -32,6 +32,7 @@ import {
 import { refuse } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
 import { admitQueuedMessage } from './structured-agent-session-queued-mail'
 import { resumeStructuredQueue } from './structured-agent-session-queued-pause'
+import { structuredQueueResumeHeldByUsageLimit } from './structured-agent-session-queue-resume-guard'
 import {
   mutateStructuredAgentSession,
   type StructuredAgentSessionMutationContext
@@ -307,15 +308,16 @@ export function resumeStructuredAgentQueue(
       binding: { at: 'last', kinds: ['tombstone'], answer: 'journal-row' },
       unwritten: () => ({ kind: 'no-op', outcome: { kind: 'queue-resume', resumed: false } })
     },
+    // Held by a usage limit, nothing is written: this operation stays refused, and a new Resume asks again.
     run: async (ctx) => ({
       ok: true,
       value: {
-        // Sending into a limit that still holds fails at once and spends the card: keep it held.
         resumed:
-          !context.usageLimitInForce?.(
+          !(await structuredQueueResumeHeldByUsageLimit(
+            ctx.journal,
             params.envelope.sessionId,
-            await ctx.journal.reads.usageLimitCut()
-          ) && (await resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt))
+            context.usageLimitInForce
+          )) && (await resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt))
       }
     }),
     // Replay must not lift a newer pause.

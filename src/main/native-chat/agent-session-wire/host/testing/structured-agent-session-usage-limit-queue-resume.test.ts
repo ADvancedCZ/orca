@@ -1,7 +1,8 @@
 import { afterEach, expect, it } from 'vitest'
 import {
   HOST_TEST_NOW as NOW,
-  HOST_TEST_SESSION as SESSION
+  HOST_TEST_SESSION as SESSION,
+  hostTestOperationId
 } from './structured-agent-session-host-test-data.test-fixture'
 import {
   createQueuedMessageTestRig,
@@ -14,7 +15,7 @@ const RESET = NOW + 60 * 60_000
 let rig: QueuedMessageTestRig | undefined
 afterEach(async () => rig?.dispose())
 
-it('keeps a usage-limited queue held on Resume until the limit resets', async () => {
+async function limitedChatWithQueuedMail() {
   let clock = NOW
   rig = await createQueuedMessageTestRig({
     now: () => clock,
@@ -38,14 +39,46 @@ it('keeps a usage-limited queue held on Resume until the limit resets', async ()
   if (!mail.ok || !('queued' in mail.value)) {
     throw new Error('Expected mail to queue behind the usage-limited turn')
   }
-  const card = mail.value.queued.messageId
   expect(await current.queuePause()).toEqual({ reason: 'failed' })
+  return {
+    current,
+    card: mail.value.queued.messageId,
+    setClock: (at: number) => {
+      clock = at
+    }
+  }
+}
 
-  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: false } })
+it('keeps a usage-limited queue held on Resume until the limit resets', async () => {
+  const { current, card, setClock } = await limitedChatWithQueuedMail()
+  const operationId = hostTestOperationId()
+  const refused = await current.resume(operationId)
+  expect(refused).toMatchObject({ ok: true, value: { resumed: false } })
   expect(await current.queuePause()).toEqual({ reason: 'failed' })
   expect(await current.handoff(card)).toBeUndefined()
 
-  clock = RESET + 1
+  setClock(RESET + 1)
+  // The refused operation replays as refused; only a new Resume asks again.
+  expect(await current.resume(operationId)).toMatchObject({
+    ok: true,
+    value: { resumed: false }
+  })
+  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
+  await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
+})
+
+it('leaves the usage-limit pause to a send on its way, and keeps it when that send is refused', async () => {
+  const { current, card, setClock } = await limitedChatWithQueuedMail()
+  setClock(RESET + 1)
+  const direct = current.send('try again now')
+  await direct.result
+  await eventually(async () =>
+    expect((await current.submission(direct.id))?.handedOverAt).toBeDefined()
+  )
+  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: false } })
+  await current.settleRejected(direct.id, 'usage limit reached')
+  await eventually(async () => expect(await current.queuePause()).toEqual({ reason: 'failed' }))
+  expect(await current.handoff(card)).toBeUndefined()
   expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
   await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
 })

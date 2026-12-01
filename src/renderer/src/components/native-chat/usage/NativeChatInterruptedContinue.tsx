@@ -1,5 +1,14 @@
 import { useNativeChatUsageLimitAutoContinue } from '@/components/native-chat/usage/use-native-chat-usage-limit-auto-continue'
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useNativeChatUsageLimitSendHeld } from './use-native-chat-usage-limit-send-held'
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject
+} from 'react'
 import { Play } from 'lucide-react'
 import { useNativeChatViewGuard } from '../pane/ownership/native-chat-view-memory'
 import { Button } from '@/components/ui/button'
@@ -65,6 +74,8 @@ export function useNativeChatInterruptedContinuation(input: {
   /** The composer's send; false when the chat took nothing. */
   transport: NativeChatStructuredComposerTransport
   pending: readonly Pick<StructuredAgentSessionPendingSend, 'phase'>[]
+  /** Kept current with the usage-limit send hold, for sends pressed from a stale render. */
+  sendHeld?: RefObject<boolean>
 }): NativeChatInterruptedContinuation {
   const t = useTranslate()
   const { target, sessionId, reportComposerError, focusComposer, transport, agent } = input
@@ -108,6 +119,16 @@ export function useNativeChatInterruptedContinuation(input: {
     continueAt: usageLimitContinueAt,
     limitedAccount: usageLimitLimitedAccount
   } = useNativeChatUsageLimitAutoContinue(target, sessionId, unresolvedUsageLimitCut)
+  const usageLimitSendHeld = useNativeChatUsageLimitSendHeld(
+    unresolvedUsageLimitCut,
+    usageLimitContinueAt
+  )
+  const { sendHeld } = input
+  useLayoutEffect(() => {
+    if (sendHeld) {
+      sendHeld.current = usageLimitSendHeld
+    }
+  }, [sendHeld, usageLimitSendHeld])
   // Kept with the chat tab: a view released while Continue is being asked returns without offering it again.
   const [attempt, setAttempt] = useNativeChatViewGuard(
     'interrupted-continue',
@@ -210,6 +231,7 @@ export function useNativeChatInterruptedContinuation(input: {
       usageLimitAutoContinue,
       usageLimitAutoContinueUnavailable,
       usageLimitContinueAt,
+      usageLimitSendHeld,
       usageLimitLimitedAccount,
       onUsageLimitHandOffStarted:
         usageLimitAutoContinue?.kind === 'scheduled' ? usageLimitAutoContinue.cancel : undefined,
@@ -228,6 +250,7 @@ export function useNativeChatInterruptedContinuation(input: {
       usageLimitAutoContinue,
       usageLimitAutoContinueUnavailable,
       usageLimitContinueAt,
+      usageLimitSendHeld,
       usageLimitLimitedAccount,
       usageCapability,
       continueUsageLimit

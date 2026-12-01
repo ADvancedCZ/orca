@@ -1,7 +1,7 @@
 import type { NativeChatMessage } from '../../../../../../shared/native-chat/native-chat-types'
 // Reveal local actions at press and Resume after confirmed unpause; host delivery, queued drafts and Stop preserve reader position.
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createMembershipStore } from '../../../../../../shared/collections/membership-store'
 import {
   useNativeChatRevealLatest,
@@ -31,6 +31,9 @@ export function useStructuredNativeChatSubmitReveal(
   retryLaunch: () => void
   respond: StructuredController['respond']
   queuedMessages: StructuredAgentSessionQueuedMessagesController
+  /** A usage limit holds sends now (set by the chat's continuation), read when a send is pressed so
+   *  a control from a stale render sends nothing. */
+  sendHeld: RefObject<boolean>
   /** What transcript rows act through: rewind, and other agents' waiting mail with its actions. */
   rows: {
     rewind: RowRewind
@@ -39,6 +42,7 @@ export function useStructuredNativeChatSubmitReveal(
   }
 } {
   const { messageListRef, revealLatest, captureRevealLatest } = useNativeChatRevealLatest()
+  const sendHeld = useRef(false)
   const { respond, queuedMessages, capturePresentation, rewind } = controller
   const revealingRetryLaunch = useCallback(() => {
     if (startsHeld) {
@@ -76,7 +80,10 @@ export function useStructuredNativeChatSubmitReveal(
     const { steerHead } = queuedMessages
     return {
       ...queuedMessages,
-      steer: (messageId) => {
+      steer: async (messageId) => {
+        if (sendHeld.current) {
+          return
+        }
         revealLatest()
         return queuedMessages.steer(messageId)
       },
@@ -84,6 +91,9 @@ export function useStructuredNativeChatSubmitReveal(
       steerHead:
         steerHead &&
         (() => {
+          if (sendHeld.current) {
+            return false
+          }
           const steered = steerHead()
           if (steered) {
             revealLatest()
@@ -96,6 +106,9 @@ export function useStructuredNativeChatSubmitReveal(
     queuedMessages
   const steerAgentMail = useCallback(
     async (messageId: string) => {
+      if (sendHeld.current) {
+        return
+      }
       if (!startsHeld) {
         revealLatest()
         await steer(messageId)
@@ -147,6 +160,7 @@ export function useStructuredNativeChatSubmitReveal(
     retryLaunch: revealingRetryLaunch,
     respond: revealingRespond,
     queuedMessages: revealingQueue,
+    sendHeld,
     rows
   }
 }
