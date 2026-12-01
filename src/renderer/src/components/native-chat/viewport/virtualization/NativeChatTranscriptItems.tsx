@@ -22,6 +22,7 @@ import {
   useNativeChatReplyReveals
 } from '../../markdown/native-chat-reply-reveals'
 import { NativeChatImageGallery } from '../../media/images/gallery/NativeChatImageGallery'
+import type { NativeChatNavigationRequest } from '../navigation/use-native-chat-transcript-navigation'
 
 /** Mounted rows own their height; only unloaded gaps use cached measurements. */
 export function NativeChatTranscriptItems({
@@ -30,6 +31,7 @@ export function NativeChatTranscriptItems({
   loadedMessageIds,
   context,
   window,
+  navigationRequest,
   newRowsMarker
 }: {
   slots: readonly NativeChatTranscriptSlot[]
@@ -38,6 +40,7 @@ export function NativeChatTranscriptItems({
   loadedMessageIds: ReadonlySet<string>
   context: NativeChatTranscriptRowContext
   window: NativeChatTranscriptWindow
+  navigationRequest?: Pick<NativeChatNavigationRequest, 'railJump' | 'revealIndex'>
   newRowsMarker?: NativeChatNewRowsMarkerState
 }): React.JSX.Element {
   // A streamed text revision draws the same rows, so its keys are its base's.
@@ -50,6 +53,7 @@ export function NativeChatTranscriptItems({
     [context, placed]
   )
   const { sizerRef, virtualItems, scrollMargin, measureRow, totalSize } = window
+  const { railJump, revealIndex } = navigationRequest ?? {}
   return (
     <NativeChatReplyRevealsContext.Provider value={replyReveals}>
       <NativeChatHeldTextSessionContext.Provider value={context.heldTextSession}>
@@ -80,6 +84,11 @@ export function NativeChatTranscriptItems({
                     >
                       <NativeChatTranscriptRow
                         slot={slot}
+                        revealedMember={
+                          item.index === revealIndex && railJump?.offset === undefined
+                            ? railJump?.messageId
+                            : undefined
+                        }
                         context={rowContext}
                         newRowsMarker={
                           rowKeys[item.index] === newRowsMarker?.key ? newRowsMarker : undefined

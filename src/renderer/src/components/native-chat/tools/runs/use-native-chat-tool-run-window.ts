@@ -20,6 +20,7 @@ export function useNativeChatToolRunWindow({
   isVisible,
   drawsEveryRow,
   rangeExtractor,
+  initialRowIndexes,
   estimateSize = estimateRowSize,
   enabled = true
 }: {
@@ -42,6 +43,7 @@ export function useNativeChatToolRunWindow({
     count: number
   }) => number[]
   estimateSize?: (index: number) => number
+  initialRowIndexes?: readonly number[]
   enabled?: boolean
 }) {
   // Stable per row list: a new key function makes the virtualizer rebuild every row's measurement.
@@ -115,8 +117,17 @@ export function useNativeChatToolRunWindow({
       lastDrawnRef.current = windowRows
     }
   })
+  const kept = lastDrawnRef.current.filter((row) => row.index < rows.length)
   const drawn: readonly NativeChatToolRunDrawnRow[] =
-    everyRow ?? windowRows ?? lastDrawnRef.current.filter((row) => row.index < rows.length)
+    everyRow ??
+    windowRows ??
+    (kept.length
+      ? kept
+      : (initialRowIndexes ?? []).map((index) => ({
+          index,
+          start: measurements[index]?.start ?? index * estimateSize(index),
+          end: measurements[index]?.end ?? (index + 1) * estimateSize(index)
+        })))
   return {
     virtualizer,
     measureRow: virtualizer.measureElement,
