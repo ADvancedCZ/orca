@@ -5,6 +5,7 @@ import {
   ORCAD_PROFILE_PREFLIGHT_FLAG,
   ORCAD_PROFILE_PREFLIGHT_TIMEOUT_MS,
   parseOrcadProfilePreflight,
+  type OrcadPreflightRuntimeIdentity,
   type OrcadProfilePreflightResponse
 } from '../../../shared/remote-runtime/orcad-distribution/orcad-profile-preflight'
 import { assertPosixOrcadHost } from './orcad-remote-host-support'
@@ -64,6 +65,8 @@ export async function preflightInstalledOrcad(options: {
   remoteInstallDir: string
   probeDaemonsUnder?: string
   fullVersion: string
+  /** Override for cross-version updates whose bundled Node differs from the running build's pin. */
+  expectedRuntimeIdentity?: OrcadPreflightRuntimeIdentity
   signal?: AbortSignal
 }): Promise<OrcadProfilePreflightResponse> {
   const nonce = randomUUID()
@@ -80,7 +83,12 @@ export async function preflightInstalledOrcad(options: {
     timeoutMs: ORCAD_PROFILE_PREFLIGHT_TIMEOUT_MS,
     wrapCommand: !isWindowsRemoteHost(options.host)
   })
-  return parseOrcadProfilePreflight(output, nonce, ORCAD_NODE_RUNTIME_IDENTITY, options.fullVersion)
+  return parseOrcadProfilePreflight(
+    output,
+    nonce,
+    options.expectedRuntimeIdentity ?? ORCAD_NODE_RUNTIME_IDENTITY,
+    options.fullVersion
+  )
 }
 
 async function execPreflightCommand(

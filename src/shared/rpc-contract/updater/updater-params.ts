@@ -5,6 +5,7 @@ export const UpdaterCheckParams = lazyZodSchema(() =>
   z.object({
     includePrerelease: z.boolean().optional(),
     includePerfPrerelease: z.boolean().optional(),
-    ignoreUpdateDelay: z.boolean().optional()
+    ignoreUpdateDelay: z.boolean().optional(),
+    targetTag: z.string().min(1).optional()
   })
 )
