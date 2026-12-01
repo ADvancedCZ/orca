@@ -5,18 +5,6 @@ import { AgentHookServerIngestNormalization } from './server-ingest-normalizatio
 import type { IncomingAgentHookEvent, NormalizedLocalHook } from './server-types'
 import { isValidPaneKey, paneCacheKeyMatchesTab } from './server-status-identity'
 
-type ModelWaitHookEvent = Pick<
-  AgentHookEventPayload,
-  | 'paneKey'
-  | 'connectionId'
-  | 'toolAgentId'
-  | 'toolUseId'
-  | 'providerSession'
-  | 'providerPromptId'
-  | 'hostTurnRevision'
-  | 'opensTurn'
->
-
 /** Model time, the stopwatch Claude's hooks can keep: a turn is open, no lead tool runs, no one is asked. */
 export type TerminalModelWait = {
   /** The pane's last hook: the stopwatch's start. */
@@ -118,7 +106,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
     }
   }
 
-  protected observeModelWaitHook(event: ModelWaitHookEvent, name: string): void {
+  private observeModelWaitHook(event: AgentHookEventPayload, name: string): void {
     const paneKey = this.resolvePaneKeyAlias(event.paneKey)
     const lead = event.toolAgentId === undefined
     // A nested Claude run by the lead's open tool is that tool's work, not the lead's turn.
@@ -297,17 +285,17 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
       return
     }
     const { since } = wait
-    const toolMaybeOpen = wait.tools.size > 0
+    const toolCount = wait.tools.size
     const check = this.terminalPaneLifecycle?.modelWaitElapsed
     const keep = check
       ? await check(paneKey, {
           since,
           turnKey: wait.turnKey,
-          toolMaybeOpen,
+          toolMaybeOpen: toolCount > 0,
           stillWaiting: () =>
             this.modelWaits.get(wait.paneKey) === wait &&
             wait.since === since &&
-            (wait.tools.size > 0) === toolMaybeOpen,
+            wait.tools.size === toolCount,
           toolSeenRunning: () => {
             clearWaitStall(wait)
             wait.since = Date.now()
@@ -339,7 +327,7 @@ export abstract class AgentHookServerModelWait extends AgentHookServerIngestNorm
     }
   }
 
-  private fromNestedSession(paneKey: string, event: ModelWaitHookEvent): boolean {
+  private fromNestedSession(paneKey: string, event: AgentHookEventPayload): boolean {
     const known = this.modelWaits.get(paneKey)
     const session = event.providerSession?.id
     return Boolean(known?.session && session && session !== known.session && known.tools.size > 0)
