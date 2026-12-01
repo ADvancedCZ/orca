@@ -59,6 +59,8 @@ describe('orchestration mailbox crash recovery', () => {
 
   it('does not replay Enter when Enter was accepted before settlement', async () => {
     vi.useFakeTimers()
+    // Windows stages Enter after the input-record paste burst.
+    const deliveryWindowMs = 10_000
     const directory = mkdtempSync(join(tmpdir(), 'orca-mailbox-enter-crash-'))
     temporaryDirectories.push(directory)
     const dbPath = join(directory, 'orchestration.db')
@@ -83,7 +85,7 @@ describe('orchestration mailbox crash recovery', () => {
     })
 
     await driveToLiveIdle(first.runtime)
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(deliveryWindowMs)
     expect(pointerCount(first.write)).toBe(1)
     expect(first.write.mock.calls.filter(([, payload]) => payload === '\r')).toHaveLength(1)
 
@@ -95,7 +97,7 @@ describe('orchestration mailbox crash recovery', () => {
     })
     const restarted = await createRuntime(restartedDb)
     await driveToLiveIdle(restarted.runtime)
-    await vi.advanceTimersByTimeAsync(500)
+    await vi.advanceTimersByTimeAsync(deliveryWindowMs)
     const checked = await checkBoundMailbox(restarted.runtime)
 
     expect(pointerCount(restarted.write)).toBe(0)

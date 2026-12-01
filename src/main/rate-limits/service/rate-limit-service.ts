@@ -1,3 +1,4 @@
+import { refreshTerminalQuotas } from './service-terminal-quota-refresh'
 import type { BrowserWindow } from 'electron'
 import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import { hasMiniMaxSessionCookie } from '../../minimax/minimax-cookie-store'
@@ -60,7 +61,7 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     this.pushToRenderer()
   }
 
-  setAntigravityUsage(reading: AntigravityUsageReading | null): void {
+  setAntigravityUsage(reading: AntigravityUsageReading | null, refreshed = false): void {
     const previous = this.antigravityUsage
     if (
       reading === previous ||
@@ -74,6 +75,7 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
         return
       }
       if (
+        !refreshed &&
         reading.updatedAt - previous.updatedAt < 60_000 &&
         JSON.stringify(reading.buckets) === JSON.stringify(previous.buckets)
       ) {
@@ -93,6 +95,18 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
       this.devinQuota = null
     }
     this.pushToRenderer()
+  }
+
+  protected override async runFetchAllCycle(
+    signal: AbortSignal,
+    options?: { force?: boolean }
+  ): Promise<void> {
+    const disabled = this.disabledTuiAgents
+    const fullCycle = super.runFetchAllCycle(signal, options)
+    if (!options?.force || !disabled) {
+      return fullCycle
+    }
+    await Promise.all([fullCycle, refreshTerminalQuotas(this, disabled, signal)])
   }
 
   refreshOnOwnerReturn(): Promise<void> {

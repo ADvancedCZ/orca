@@ -11,13 +11,19 @@ import {
 import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import { visibleAccountHostId } from '@/lib/workspace/ownership/visible-account-surface'
 import { runtimeRpcTargetForAuthorityKey } from '../../rpc/targets/runtime-client-target'
+import { getPairedWebClientEnvironmentId } from '@/app-shell/platform/paired-web-client-host'
 
 /** Who owns the focused workspace's provider accounts (see {@link resolveAccountOwner}). */
 export function useActiveAccountOwner(fallback: RuntimeClientTarget): AccountOwner | null {
   const hostId = useAppStore(visibleAccountHostId)
+  const webHost = useAppStore(getPairedWebClientEnvironmentId)
   const target =
     hostId === undefined ? fallback : hostId ? runtimeRpcTargetForAuthorityKey(hostId) : null
-  const ownerKey = target ? (target.kind === 'environment' ? target.environmentId : '') : null
+  const ownerKey = target
+    ? target.kind === 'environment'
+      ? target.environmentId
+      : (webHost ?? '')
+    : null
   const ownerTarget = useMemo<RuntimeClientTarget | null>(
     () =>
       ownerKey === null

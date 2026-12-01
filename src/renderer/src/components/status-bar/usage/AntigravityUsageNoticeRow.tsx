@@ -20,7 +20,7 @@ export function AntigravityUsageNoticeRow({
     ? t('auto.components.status.bar.UsageRosterPanel.noUsageData', 'No usage data')
     : t(
         'auto.components.status.bar.UsageRosterPanel.antigravityWaiting',
-        'Waiting for a CLI status line reading'
+        'Waiting for Antigravity to report quota'
       )
   const info = (
     <Tooltip>
@@ -46,7 +46,7 @@ export function AntigravityUsageNoticeRow({
       >
         {t(
           'auto.components.status.bar.UsageRosterPanel.antigravitySetup',
-          'Configure the Antigravity CLI status line to run orca antigravity-statusline, then use the CLI in an Orca terminal with agent hooks enabled.'
+          'Sign in to the Antigravity CLI, then refresh Usage to check your model quotas.'
         )}
       </TooltipContent>
     </Tooltip>

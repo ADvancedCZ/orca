@@ -19,6 +19,11 @@ import {
   useOwnerUsageRateLimits
 } from '../usage/use-owner-usage-rate-limits'
 import { useTranslate } from '@/i18n/use-translate'
+import { useInstalledAgentCatalog } from '@/lib/agent-session/launch/inventory/use-installed-agent-catalog'
+import { useHostAgentMenuSettings } from '@/runtime/agent-launch-settings/use-host-agent-launch-preferences'
+import { useAgentMenuLaunchFacts } from '@/components/agent/launch-menu/agent-menu-launch-facts'
+import { visibleAccountHostId } from '@/lib/workspace/ownership/visible-account-surface'
+import { parseExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 
 export function useStatusBarController(floatingTerminalOpen: boolean) {
   const t = useTranslate()
@@ -47,11 +52,26 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
   const floatingTerminalEnabled = settings?.floatingTerminalEnabled === true
   const floatingTerminalTriggerLocation =
     settings?.floatingTerminalTriggerLocation ?? 'floating-button'
-  // Why: gate per-CLI bars on PATH detection so an uninstalled agent isn't shown a noisy empty bar (auto re-shows when installed).
-  const localDetectedAgentIds = useAppStore((s) => s.detectedAgentIds)
-  // Why: PATH detection describes this viewer, not the remote host whose bars are shown.
-  const detectedAgentIds = remoteOwned ? null : localDetectedAgentIds
-  const ensureDetectedAgents = useAppStore((s) => s.ensureDetectedAgents)
+  const visibleHost = parseExecutionHostId(useAppStore(visibleAccountHostId))
+  const environmentId =
+    remoteOwner?.environmentId ??
+    (remoteOwner?.wslDistro && visibleHost?.kind === 'runtime' ? visibleHost.environmentId : null)
+  const detectionTarget = environmentId
+    ? { kind: 'runtime' as const, environmentId }
+    : remoteOwned
+      ? undefined
+      : { kind: 'local' as const }
+  const { detection, installedAgents, workspace } = useInstalledAgentCatalog(detectionTarget)
+  const { detectedIds: detectedAgentIds, refresh: refreshDetectedAgents } = detection
+  const launchHost = useAgentMenuLaunchFacts(workspace)
+  const needsHostSettings =
+    !!environmentId && rateLimits.disabledTuiAgents === undefined && !remoteOwner?.wslDistro
+  const launchPreferences = useHostAgentMenuSettings(
+    needsHostSettings ? launchHost : null,
+    settings,
+    statusBarVisible && needsHostSettings,
+    usageMenuOpen
+  )
   // Why: pet segment is driven purely by experimentalPet, not statusBarItems, to avoid double-toggling the surface (see design doc).
   const petEnabled = useAppStore((s) => s.settings?.experimentalPet === true)
   const toggleStatusBarItem = useAppStore((s) => s.toggleStatusBarItem)
@@ -73,12 +93,6 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
     return () => window.removeEventListener(CLOSE_ALL_CONTEXT_MENUS_EVENT, closeMenu)
   }, [])
 
-  // Why: detect agents on mount so per-CLI usage bars hide when the CLI isn't installed; the slice dedupes concurrent callers.
-  useEffect(() => {
-    void ensureDetectedAgents()
-  }, [ensureDetectedAgents])
-
-  const refreshDetectedAgents = useAppStore((s) => s.refreshDetectedAgents)
   const handleRefresh = useCallback(async () => {
     if (isRefreshing || getUsageOwnerHostScope(remoteOwner) === null) {
       return
@@ -87,10 +101,7 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
     await runWithFinally(
       async () => {
         // Why: re-run PATH detection so a freshly-installed/removed CLI's bar appears/hides without restarting Orca.
-        await Promise.all([
-          (refreshRemote ?? refreshRateLimits)(),
-          refreshDetectedAgents(undefined, { wakeWslDistro: true, userInitiated: true })
-        ])
+        await Promise.all([(refreshRemote ?? refreshRateLimits)(), refreshDetectedAgents()])
       },
       () => {
         if (mountedRef.current) {
@@ -117,13 +128,20 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
     cursorAuthConfigured: rateLimits.cursorAuthConfigured,
     zcodePlanApiKeyConfigured: rateLimits.zcodePlanApiKeyConfigured
   }
-  const disabledAgents = remoteOwned ? rateLimits.disabledTuiAgents : settings?.disabledTuiAgents
+  const disabledAgents =
+    !remoteOwned || remoteOwner?.wslDistro
+      ? settings?.disabledTuiAgents
+      : (rateLimits.disabledTuiAgents ??
+        (needsHostSettings && !launchPreferences.pending && !launchPreferences.inherited
+          ? launchPreferences.settings?.disabledTuiAgents
+          : undefined))
   const roster = enabledAgentUsageRoster(
     rateLimits,
     usageSettings,
     disabledAgents,
     statusBarItems,
-    detectedAgentIds
+    detectedAgentIds,
+    installedAgents.map((agent) => agent.id)
   )
   const showSsh = statusBarItems.includes('ssh')
   const showResourceUsage = statusBarItems.includes('resource-usage')
@@ -132,8 +150,7 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
   const showFloatingTerminalToggle =
     floatingTerminalEnabled && floatingTerminalTriggerLocation === 'status-bar'
   const hasVisibleUsageMeters = roster.chips.length > 0
-  const hasUsageRoster =
-    hasVisibleUsageMeters || roster.panelProviders.length > 0 || roster.otherAgents.length > 0
+  const hasUsageRoster = hasVisibleUsageMeters || roster.hasOwnerRoster
   const anyVisible = hasUsageRoster || showResourceUsage
   const isEmptyUsageState = !roster.hasOwnerRoster && isUsageEmptyState(rateLimits, usageSettings)
   const showEmptyUsageCta = isEmptyUsageState && !usageEmptyStateDismissed
@@ -186,6 +203,7 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
     if (nextOpen) {
       usageMenuFocusHandoff.reset()
       recordFeatureInteraction('usage-tracking')
+      void handleRefresh().catch((error) => console.warn('[usage] menu refresh failed', error))
     }
     setUsageMenuOpen(nextOpen)
   }

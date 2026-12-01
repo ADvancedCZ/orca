@@ -126,7 +126,7 @@ export function AgentUsageReadingRow({
       summary = t('auto.components.status.bar.UsageRosterPanel.noUsageData', 'No usage data')
       details = t(
         'auto.components.status.bar.UsageRosterPanel.devinEmpty',
-        'Open /usage in a Devin terminal in Orca to show your account quota here.'
+        'Sign in to the Devin CLI, then refresh Usage to check your account quota.'
       )
     }
   } else {

@@ -1,4 +1,3 @@
-import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import { filterEnabledTuiAgents } from '../../../../../shared/agent-launch/catalog/tui-agent-selection'
 import type {
@@ -30,16 +29,13 @@ export function enabledAgentUsageRoster(
   settings: Partial<UsageProviderSettings>,
   disabled: readonly TuiAgent[] | undefined,
   statusBarItems: readonly StatusBarItem[],
-  detectedAgentIds: TuiAgent[] | null
+  detectedAgentIds: TuiAgent[] | null,
+  installedAgentIds: readonly TuiAgent[]
 ) {
-  // An older remote host cannot tell the viewer which agents are enabled there.
-  const enabled =
-    disabled === undefined
-      ? null
-      : filterEnabledTuiAgents(
-          getAgentCatalog().map((agent) => agent.id),
-          disabled
-        )
+  const hasOwnerRoster =
+    disabled !== undefined && (detectedAgentIds !== null || installedAgentIds.length > 0)
+  // An older remote host or an unloaded inventory falls back to configured chips instead of hiding usage.
+  const enabled = hasOwnerRoster ? filterEnabledTuiAgents(installedAgentIds, disabled) : null
   const chips: ProviderRateLimits[] = []
   const panelProviders: ProviderRateLimits[] = []
   const meteredAgents = new Set<TuiAgent>()
@@ -64,16 +60,18 @@ export function enabledAgentUsageRoster(
       chips.push(visible)
     }
     const panelSnapshot = visible ?? snapshot
-    if (enabled && agent && panelSnapshot) {
+    if (enabled && panelSnapshot && (agent || visible)) {
       panelProviders.push(panelSnapshot)
-      meteredAgents.add(agent)
-      agentLabels.set(provider, agent)
+      if (agent) {
+        meteredAgents.add(agent)
+        agentLabels.set(provider, agent)
+      }
     }
   }
   chips.sort(
     (a, b) => Number(isOwnerNotSetUpPlaceholder(a)) - Number(isOwnerNotSetUpPlaceholder(b))
   )
-  const otherAgents = enabled?.filter((agent) => !meteredAgents.has(agent)) ?? []
+  const otherAgents = enabled ? enabled.filter((agent) => !meteredAgents.has(agent)) : []
   const hasObservedReading = (agent: TuiAgent) =>
     (agent === 'devin' && !!rateLimits.devinQuota) ||
     (agent === 'antigravity' && !!rateLimits.antigravityUsage)
@@ -83,6 +81,6 @@ export function enabledAgentUsageRoster(
     panelProviders: enabled ? panelProviders : chips,
     agentLabels,
     otherAgents,
-    hasOwnerRoster: enabled !== null
+    hasOwnerRoster
   }
 }

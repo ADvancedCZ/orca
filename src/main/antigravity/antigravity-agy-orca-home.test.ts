@@ -106,7 +106,7 @@ it("gives a Google method agy's login file and every other method none", async (
   mkdirSync(join(user, '.gemini', 'antigravity-cli'), { recursive: true })
   writeFileSync(login, '{"refresh_token":"r"}')
   const copy = join(home, 'antigravity-acp', 'antigravity-oauth-token')
-  const env = { GEMINI_HOME: home, HOME: user, GEMINI_API_KEY: 'k' }
+  const env = { GEMINI_HOME: home, HOME: user, USERPROFILE: user, GEMINI_API_KEY: 'k' }
   const enterprise = parsed({ method: 'oauth-business', gcpProject: 'p', gcpLocation: 'l' })
   await antigravityAgyOrcaAccount.prepare!(env, enterprise)
   expect(readFileSync(copy, 'utf8')).toBe('{"refresh_token":"r"}')
@@ -125,7 +125,7 @@ it("brings the user's ~/.gemini rules and skills to agy's layout in the home", a
     mkdirSync(join(user, '.gemini', ...skills, 'mine'), { recursive: true })
   }
   writeFileSync(join(user, '.gemini', 'GEMINI.md'), 'be brief')
-  const env = { GEMINI_HOME: home, HOME: user, GEMINI_API_KEY: 'k' }
+  const env = { GEMINI_HOME: home, HOME: user, USERPROFILE: user, GEMINI_API_KEY: 'k' }
   await antigravityAgyOrcaAccount.prepare!(env, { method: 'gemini-api-key' })
   expect(readFileSync(join(home, 'GEMINI.md'), 'utf8')).toBe('be brief')
   expect(realpathSync(join(home, 'config', 'skills'))).toBe(
@@ -145,7 +145,6 @@ it("removes only a model listing's own session, and only from agy's homes", asyn
   const { discardAgyListingSession } = await import('./agy-listing-session-discard')
   const id = '1b17d8f7-7efa-4b20-8476-7d9ce7b27848'
   const other = '2c28e9f8-8fc0-4c31-9587-8e0df38c3959'
-  const runAgent = async () => ''
   const make = (root: string, appData: string, session = id) => {
     mkdirSync(join(root, appData, 'conversations'), { recursive: true })
     writeFileSync(join(root, appData, 'conversations', `${session}.db`), '')
@@ -162,7 +161,7 @@ it("removes only a model listing's own session, and only from agy's homes", asyn
   ]
   const kept = [make(ownHome, 'antigravity-cli', other), make(elsewhere, 'antigravity-acp')]
   for (const accountHomePath of [orcaHome, ownHome, legacy, elsewhere]) {
-    await discardAgyListingSession({ sessionId: id, cwd: '/tmp', accountHomePath, runAgent })
+    await discardAgyListingSession({ sessionId: id, accountHomePath })
   }
   for (const path of listed) {
     expect(() => readFileSync(path)).toThrow()

@@ -5,6 +5,7 @@ import type { GlobalSettings } from '../../../../shared/settings/global-settings
 import { isTuiAgent } from '../../../../shared/agent-launch/catalog/tui-agent-config'
 import { withCodexStartupImageCommand } from '../../../../shared/agent-launch/startup/codex-startup-image-command'
 import { prepareOpenCodePtyLaunch } from '../../../opencode/opencode-pty-launch'
+import { prepareAntigravityStatusLineLaunch } from '../../../antigravity/antigravity-statusline-launch'
 import { planCodexNoDaemonLaunch } from '../../../pty/shell-startup/codex-no-daemon-launch-command'
 import { applyAgentWorkspaceTrustToSpawn } from '../../../agent-launch/trust/agent-workspace-trust-spawn'
 import type { PtySpawnOptions } from '../../../providers/pty/provider-contract'
@@ -95,7 +96,19 @@ export async function assemblePtySpawnLaunchOptions(input: PtySpawnLaunchOptions
       : {})
   })
   const settings = input.getSettings?.()
-  const env = { ...openCodeLaunch.env }
+  const antigravityLaunch = await prepareAntigravityStatusLineLaunch({
+    command: openCodeLaunch.command,
+    agent: launchAgent,
+    env: openCodeLaunch.env,
+    envToDelete: input.envToDelete,
+    cwd: input.cwd,
+    connectionId,
+    isWsl: input.codexRuntime === 'wsl',
+    isFreshLaunch: !input.preAdoptedStablePane && openCodeLaunch.command !== undefined,
+    shell,
+    settings
+  })
+  const env = { ...antigravityLaunch.env }
   const inlineImagesEnabled = applyTerminalImageEnvironment(
     env,
     input.envToDelete,
@@ -105,7 +118,7 @@ export async function assemblePtySpawnLaunchOptions(input: PtySpawnLaunchOptions
   )
   const mcp = await withSpawnTerminalMcpServers(input, {
     launchAgent,
-    command: openCodeLaunch.command,
+    command: antigravityLaunch.command,
     env,
     shell,
     connectionId

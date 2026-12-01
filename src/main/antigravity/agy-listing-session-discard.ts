@@ -22,7 +22,7 @@ const APP_DATA_FOLDERS: Record<string, string> = {
 export async function discardAgyListingSession({
   sessionId,
   accountHomePath
-}: AcpListingSession): Promise<void> {
+}: Pick<AcpListingSession, 'sessionId' | 'accountHomePath'>): Promise<void> {
   const appData = APP_DATA_FOLDERS[basename(accountHomePath)]
   if (!SESSION_ID.test(sessionId) || !appData) {
     return
