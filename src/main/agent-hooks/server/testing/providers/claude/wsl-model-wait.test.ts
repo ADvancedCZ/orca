@@ -160,7 +160,12 @@ it('accepts tool replay for a turn first seen live without a turn-open signal', 
     )
   )
   live(
-    { hook_event_name: 'PostToolUse', prompt_id: NEXT_PROMPT, ...LONG_TOOL, tool_use_id: 'tool-done' },
+    {
+      hook_event_name: 'PostToolUse',
+      prompt_id: NEXT_PROMPT,
+      ...LONG_TOOL,
+      tool_use_id: 'tool-done'
+    },
     restartedHost
   )
   replay(
