@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { nativeChatQueueTrayState } from './native-chat-queue-tray-state'
+import { queuedMessagesClearOutcome } from './native-chat-queue-clear-outcome'
 import {
   queuedMessagesClearTargets,
   type QueuedMessageCard
@@ -88,4 +89,33 @@ it('Clear waits while an editor is open, a card is sending or acted on, or the t
     queuedMessagesClearTargets([card('mine')], { ...idle, inFlight: new Set(['mine']) }).capable
   ).toBe(false)
   expect(queuedMessagesClearTargets([], idle).capable).toBe(false)
+})
+
+const done = (deleted = true) =>
+  ({
+    status: 'fulfilled',
+    value: {
+      kind: 'done',
+      value: deleted
+        ? { deleted, messageId: 'm' }
+        : { deleted, messageId: 'm', disposition: 'dispatched' }
+    }
+  }) as const
+
+it('a Clear that left messages behind says so, whether a delete was refused or threw', () => {
+  const refused = {
+    status: 'fulfilled',
+    value: { kind: 'not-done', notice: 'Not now.', failure: {} }
+  } as const
+  const threw = { status: 'rejected', reason: new Error('lost') } as const
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: fixture settled results of the delete writes.
+  const outcome = (results: unknown[]) => queuedMessagesClearOutcome(results as never)
+  expect(outcome([done(), done()])).toEqual({ cleared: true, dispatched: false, notice: null })
+  expect(outcome([done(), threw])).toEqual({ cleared: false, dispatched: false, notice: 'partial' })
+  expect(outcome([threw, refused])).toEqual({
+    cleared: false,
+    dispatched: false,
+    notice: 'Not now.'
+  })
+  expect(outcome([done(false)])).toEqual({ cleared: false, dispatched: true, notice: null })
 })

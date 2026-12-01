@@ -1,5 +1,5 @@
 import { useNativeChatUsageLimitAutoContinue } from '@/components/native-chat/usage/use-native-chat-usage-limit-auto-continue'
-import { useNativeChatUsageLimitSendHeld } from './use-native-chat-usage-limit-send-held'
+import { useNativeChatUsageLimitTransitions } from './use-native-chat-usage-limit-transitions'
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import { useNativeChatViewGuard } from '../pane/ownership/native-chat-view-memory'
@@ -109,12 +109,15 @@ export function useNativeChatInterruptedContinuation(input: {
     auto: usageLimitAutoContinue,
     unavailable: usageLimitAutoContinueUnavailable,
     continueAt: usageLimitContinueAt,
+    holdUntil: usageLimitHoldUntil,
     limitedAccount: usageLimitLimitedAccount
   } = useNativeChatUsageLimitAutoContinue(target, sessionId, unresolvedUsageLimitCut)
-  const usageLimitSendHeld = useNativeChatUsageLimitSendHeld(
-    unresolvedUsageLimitCut,
-    usageLimitContinueAt
-  )
+  const { continueReady: usageLimitContinueReady, sendHeld: usageLimitSendHeld } =
+    useNativeChatUsageLimitTransitions(
+      unresolvedUsageLimitCut,
+      usageLimitContinueAt,
+      usageLimitHoldUntil
+    )
   const { onSendHeld } = input
   useLayoutEffect(() => {
     onSendHeld?.(usageLimitSendHeld)
@@ -221,6 +224,7 @@ export function useNativeChatInterruptedContinuation(input: {
       usageLimitAutoContinue,
       usageLimitAutoContinueUnavailable,
       usageLimitContinueAt,
+      usageLimitContinueReady,
       usageLimitSendHeld,
       usageLimitLimitedAccount,
       onUsageLimitHandOffStarted:
@@ -240,6 +244,7 @@ export function useNativeChatInterruptedContinuation(input: {
       usageLimitAutoContinue,
       usageLimitAutoContinueUnavailable,
       usageLimitContinueAt,
+      usageLimitContinueReady,
       usageLimitSendHeld,
       usageLimitLimitedAccount,
       usageCapability,

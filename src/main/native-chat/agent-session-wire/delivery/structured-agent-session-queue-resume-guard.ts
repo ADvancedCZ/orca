@@ -51,7 +51,10 @@ export async function structuredQueueResumeHeldByUsageLimit(
 }
 
 /** Resume, unless a usage limit holds the queue; the decision's account check runs after the last
- *  read, immediately before the tombstone. */
+ *  read, immediately before the tombstone is admitted. A pre-write check, not a writer fence: provider
+ *  ingestion and handover settlement write outside the host's serializer, so a failure admitted
+ *  between this check and the tombstone is still lifted by it, as any Resume always did. Fencing the
+ *  tombstone inside the writer transaction is a separate follow-up (owner-deferred, item 2922). */
 export async function resumeStructuredQueueOutsideUsageLimit(
   ctx: {
     journal: GuardJournal & Parameters<typeof resumeStructuredQueue>[0]

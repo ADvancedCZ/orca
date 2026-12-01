@@ -1,4 +1,5 @@
 import { runWithFinally } from '@/lib/run-with-finally'
+import { queuedMessagesClearOutcome } from './native-chat-queue-clear-outcome'
 import {
   useStructuredAgentSessionQueuedReorder,
   type QueuedMessageReorder
@@ -297,26 +298,21 @@ export function useStructuredAgentSessionQueuedMessages(args: {
             { messageId }
           )
       )
-      const dispatched = results.some(
-        (result) =>
-          result.status === 'fulfilled' &&
-          result.value.kind === 'done' &&
-          !result.value.value.deleted &&
-          result.value.value.disposition === 'dispatched'
-      )
-      const failure = results.find(
-        (result) => result.status === 'fulfilled' && result.value.kind === 'not-done'
-      )
-      if (isCurrent() && failure?.status === 'fulfilled' && failure.value.kind === 'not-done') {
-        toast.error(failure.value.notice)
+      const outcome = queuedMessagesClearOutcome(results)
+      if (isCurrent() && outcome.notice !== null) {
+        toast.error(
+          outcome.notice === 'partial'
+            ? translate(
+                'components.native-chat.queuedMessages.clearPartlyFailed',
+                "Some queued messages couldn't be cleared."
+              )
+            : outcome.notice
+        )
       }
-      if (isCurrent() && dispatched) {
+      if (isCurrent() && outcome.dispatched) {
         alreadySentNotice()
       }
-      return (
-        !dispatched &&
-        results.every((result) => result.status === 'fulfilled' && result.value.kind === 'done')
-      )
+      return outcome.cleared
     })
   }, [admit, capturePresentation, readInFlight, run])
 

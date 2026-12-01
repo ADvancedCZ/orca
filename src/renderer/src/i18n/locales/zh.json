@@ -21173,7 +21173,8 @@
         "autoResumes": "将自动继续",
         "waitsForLimit": "等待额度恢复",
         "pausedStopped": "已停止",
-        "pausedFailed": "失败"
+        "pausedFailed": "失败",
+        "clearPartlyFailed": "部分排队消息未能清除。"
       },
       "thought": "已思考",
       "thoughtForDuration": "思考了 {{duration}}",

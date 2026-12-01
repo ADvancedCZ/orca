@@ -22446,7 +22446,8 @@
         "autoResumes": "auto-resumes",
         "waitsForLimit": "waits for limit",
         "pausedStopped": "stopped",
-        "pausedFailed": "failed"
+        "pausedFailed": "failed",
+        "clearPartlyFailed": "Some queued messages couldn't be cleared."
       },
       "thought": "Thought",
       "thoughtForDuration": "Thought for {{duration}}",

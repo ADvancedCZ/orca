@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useNativeChatUsageLimitSendHeld } from './use-native-chat-usage-limit-send-held'
+import { useNativeChatUsageLimitTransitions } from './use-native-chat-usage-limit-transitions'
 import type { ReactNode } from 'react'
 import type {
   NativeChatMessage,
@@ -132,7 +132,11 @@ export function UsageLimitFixtureProviders({
   const continueAt = state.limitedAccount
     ? now + state.limitedAccount.resetIn * MINUTE + OFFSET
     : undefined
-  const sendHeld = useNativeChatUsageLimitSendHeld(cut, continueAt)
+  const { continueReady, sendHeld } = useNativeChatUsageLimitTransitions(
+    cut,
+    continueAt,
+    continueAt
+  )
   const view = useMemo<NativeChatOrcaStopView>(
     () => ({
       hostLabel: null,
@@ -142,6 +146,7 @@ export function UsageLimitFixtureProviders({
       continueNow: () => {},
       usageLimitTurnItemId: stopped ? 'cut-turn' : null,
       usageLimitCut: cut,
+      usageLimitContinueReady: continueReady,
       usageLimitSendHeld: sendHeld,
       usageLimitAutoContinue: autoState({ ...state, auto }, now, () => setAuto('cancelled')),
       ...(state.limitedAccount
@@ -152,7 +157,7 @@ export function UsageLimitFixtureProviders({
         : {}),
       continueUsageLimit: () => setStopped(false)
     }),
-    [stopped, state, auto, now, cut, sendHeld]
+    [stopped, state, auto, now, cut, continueReady, sendHeld]
   )
   const actions = useMemo<UsageLimitActions>(
     () => ({
