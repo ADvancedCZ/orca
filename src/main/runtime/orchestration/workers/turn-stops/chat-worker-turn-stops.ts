@@ -2,6 +2,7 @@ import type { AgentSessionStatusSummary } from '../../../../../shared/agent-sess
 import type { AgentSessionTurnCompletionEvent } from '../../../../../shared/agent-session/view/agent-session-turn-completion-wire'
 import { AGENT_DONE_QUIET_MS } from '../../../../../shared/agent-status/lifecycle/agent-transitions'
 import { chatWorkerDispatches } from './chat-worker-error-escalation'
+import { flushPendingAutoContinueNotice } from './chat-worker-not-found-continue'
 import { readCoordinatorMailSnapshot } from '../../db/messages/dispatch-read-mail'
 import {
   readMaxMessageSequence,
@@ -298,6 +299,7 @@ export function observeChatWorkerWorking(sessionId: string, deps: WorkerTurnStop
       return
     }
     for (const { dispatch } of chatWorkerDispatches(sessionId, db)) {
+      flushPendingAutoContinueNotice(db, dispatch.id)
       // Working again, it owes no usage-limit stall.
       deps.usageLimitStall?.release(dispatch.id)
       observeWorker(db, { kind: 'local', dispatch }, { presence: 'working', newTurn: true }, deps)

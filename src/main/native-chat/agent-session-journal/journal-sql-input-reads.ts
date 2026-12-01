@@ -158,8 +158,8 @@ function readInput(
     case 'submission-with-tag': {
       const row = scope.db
         .prepare(`SELECT message_id FROM journal_submission_attempts
-        WHERE session_id=? AND epoch=? AND current=1 AND fingerprint=?
-          AND dispatch_state<>'rejected' AND substr(message_id, 15, 16)=?
+        WHERE session_id=? AND epoch=? AND current=1 AND dispatch_state<>'rejected'
+          AND fingerprint=? AND substr(message_id, 15, 16)=?
         LIMIT 1`)
         .get(...scope.prefix, operation.fingerprint, operation.tag)
       return {
