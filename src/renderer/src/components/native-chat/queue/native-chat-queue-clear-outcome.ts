@@ -5,13 +5,14 @@ type ClearResult = PromiseSettledResult<
   StructuredAgentSessionWriteOutcome<AgentSessionQueuedMessageDeleteResult>
 >
 
-/** What a Clear tells the person: the first refusal's own words; otherwise, when a delete threw or
- *  was never dispatched, that some messages stayed ('partial'); and whether a card had already gone
- *  out. `cleared` only when every delete is confirmed and none was already sent. */
+/** What a Clear tells the person: the first refusal's own words (`notice`); otherwise, when a delete
+ *  threw or was never dispatched, that some messages stayed (`partial`); and whether a card had
+ *  already gone out. `cleared` only when every delete is confirmed and none was already sent. */
 export function queuedMessagesClearOutcome(results: readonly ClearResult[]): {
   cleared: boolean
   dispatched: boolean
-  notice: string | 'partial' | null
+  notice: string | null
+  partial: boolean
 } {
   const dispatched = results.some(
     (result) =>
@@ -22,15 +23,13 @@ export function queuedMessagesClearOutcome(results: readonly ClearResult[]): {
   )
   const done = (result: ClearResult): boolean =>
     result.status === 'fulfilled' && result.value.kind === 'done'
-  let notice: string | 'partial' | null = null
-  for (const result of results) {
-    if (result.status === 'fulfilled' && result.value.kind === 'not-done') {
-      notice = result.value.notice
-      break
-    }
-    if (!done(result)) {
-      notice ??= 'partial'
-    }
-  }
-  return { cleared: !dispatched && results.every(done), dispatched, notice }
+  const refused = results.find(
+    (result) => result.status === 'fulfilled' && result.value.kind === 'not-done'
+  )
+  const notice =
+    refused?.status === 'fulfilled' && refused.value.kind === 'not-done'
+      ? refused.value.notice
+      : null
+  const partial = notice === null && !results.every(done)
+  return { cleared: !dispatched && results.every(done), dispatched, notice, partial }
 }

@@ -110,12 +110,28 @@ it('a Clear that left messages behind says so, whether a delete was refused or t
   const threw = { status: 'rejected', reason: new Error('lost') } as const
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: fixture settled results of the delete writes.
   const outcome = (results: unknown[]) => queuedMessagesClearOutcome(results as never)
-  expect(outcome([done(), done()])).toEqual({ cleared: true, dispatched: false, notice: null })
-  expect(outcome([done(), threw])).toEqual({ cleared: false, dispatched: false, notice: 'partial' })
+  expect(outcome([done(), done()])).toEqual({
+    cleared: true,
+    dispatched: false,
+    notice: null,
+    partial: false
+  })
+  expect(outcome([done(), threw])).toEqual({
+    cleared: false,
+    dispatched: false,
+    notice: null,
+    partial: true
+  })
   expect(outcome([threw, refused])).toEqual({
     cleared: false,
     dispatched: false,
-    notice: 'Not now.'
+    notice: 'Not now.',
+    partial: false
   })
-  expect(outcome([done(false)])).toEqual({ cleared: false, dispatched: true, notice: null })
+  expect(outcome([done(false)])).toEqual({
+    cleared: false,
+    dispatched: true,
+    notice: null,
+    partial: false
+  })
 })

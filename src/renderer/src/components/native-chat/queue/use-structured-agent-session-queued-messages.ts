@@ -299,14 +299,13 @@ export function useStructuredAgentSessionQueuedMessages(args: {
           )
       )
       const outcome = queuedMessagesClearOutcome(results)
-      if (isCurrent() && outcome.notice !== null) {
+      if (isCurrent() && (outcome.notice !== null || outcome.partial)) {
         toast.error(
-          outcome.notice === 'partial'
-            ? translate(
-                'components.native-chat.queuedMessages.clearPartlyFailed',
-                "Some queued messages couldn't be cleared."
-              )
-            : outcome.notice
+          outcome.notice ??
+            translate(
+              'components.native-chat.queuedMessages.clearPartlyFailed',
+              "Some queued messages couldn't be cleared."
+            )
         )
       }
       if (isCurrent() && outcome.dispatched) {
