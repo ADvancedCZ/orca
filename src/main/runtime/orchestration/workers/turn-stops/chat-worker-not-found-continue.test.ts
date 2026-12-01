@@ -499,4 +499,180 @@ describe('supervised Antigravity NOT_FOUND (code 404) one-shot auto-continue', (
       expect(ending).toMatchObject({ state: 'completed', outcome: 'success' })
     }
   })
+
+  it('enforces the one-shot budget from the session journal even when report persistence fails', async () => {
+    const h = await createSupervisedHarness()
+    const first = await h.appendFailedTurnFromNotice('turn-1', ANTIGRAVITY_NOT_FOUND_WARNING)
+
+    // Inject transient orchestration DB failure on the coordinator notice write.
+    const realInsert = h.db.insertMessage.bind(h.db)
+    let failInsert = true
+    h.db.insertMessage = (...args) => {
+      if (failInsert) {
+        throw new Error('SQLITE_BUSY')
+      }
+      return realInsert(...args)
+    }
+
+    await escalateChatWorkerError(first.failure, h.deps)
+    const continues = await h.hostContinuations()
+    expect(continues).toHaveLength(1)
+    expect(h.coordinatorMail()).toHaveLength(0)
+
+    // Settle the continuation turn, then trigger a second distinct 404 while report DB is still empty.
+    const continueId = continues[0]!.clientMessageId
+    await h.rig.settleAccepted(continueId, 'resumed')
+    await h.journal.appendItem(
+      { provider: 'orca', clientMessageId: 'turn-2' },
+      {
+        kind: 'turn',
+        turnId: 'turn-2',
+        userItemId: agentJournalSubmissionKey(continueId),
+        state: 'completed',
+        outcome: 'success',
+        startedAt: NOW + 20,
+        completedAt: NOW + 25
+      },
+      { fence: h.fence(), turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+    )
+    h.advanceClock(30)
+
+    const second = await h.appendFailedTurnFromNotice('turn-3', ANTIGRAVITY_NOT_FOUND_WARNING)
+    // Even with DB writes still failing (and no message row recorded), a second 404 never continues.
+    await escalateChatWorkerError(second.failure, h.deps)
+    expect(await h.hostContinuations()).toHaveLength(0)
+
+    // Once DB recovers, a second 404 escalates normally (no loop) and retrying turn-1 only writes its missing notice.
+    failInsert = false
+    await escalateChatWorkerError(second.failure, h.deps)
+    expect(await h.hostContinuations()).toHaveLength(0)
+    const mail = h.coordinatorMail()
+    expect(mail).toHaveLength(1)
+    expect(mail[0]!.type).toBe('escalation')
+  })
+
+  it('withdraws auto-continue if unpaused coordinator mail is already queued ahead of it', async () => {
+    const h = await createSupervisedHarness()
+    const currentFence = h.fence()
+    await h.journal.appendItem(
+      { provider: 'orca', clientMessageId: 'turn-1' },
+      {
+        kind: 'turn',
+        turnId: 'turn-1',
+        providerTurnId: 'turn-1',
+        state: 'running',
+        startedAt: NOW
+      },
+      { fence: currentFence, turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+    )
+    const mail = await h.rig.send('coordinator guidance', 'queue-if-active', {
+      internal: true,
+      from: {
+        kind: 'agent',
+        senders: [],
+        orchestration: {
+          message: 'mail-notice',
+          mailbox: `dispatch:${h.dispatch!.id}`,
+          dispatchId: h.dispatch!.id,
+          messages: [
+            { messageId: 'm1', runId: h.run.id, from: formatOrcaSessionAddress(COORDINATOR) }
+          ]
+        }
+      }
+    }).result
+    if (!mail.ok || !('queued' in mail.value)) {
+      throw new Error('Expected coordinator mail to queue while turn-1 is running')
+    }
+    const mailCardId = mail.value.queued.messageId
+    const failed = await h.appendFailedTurnFromNotice('turn-1', ANTIGRAVITY_NOT_FOUND_WARNING)
+    await escalateChatWorkerError(failed.failure, h.deps)
+
+    // No auto-continue was submitted or left queued behind the coordinator mail, and no continued notice was sent.
+    const pendingBodies = await Promise.all(
+      (await h.hostContinuations()).map((entry) =>
+        h.journal.reads.submissionBody(entry.clientMessageId)
+      )
+    )
+    expect(
+      pendingBodies.some((body) =>
+        body?.blocks.some(
+          (block) =>
+            block.type === 'text' && block.text === NATIVE_CHAT_USAGE_LIMIT_CONTINUE_MESSAGE
+        )
+      )
+    ).toBe(false)
+    expect(h.coordinatorMail()).toHaveLength(0)
+    const remainingDrafts = await h.rig.drafts()
+    expect(remainingDrafts.every((card) => card.messageId === mailCardId)).toBe(true)
+  })
+
+  it('still continues a coordinator-resumed turn after a prior-turn user stop', async () => {
+    const h = await createSupervisedHarness()
+    // Prior turn was stopped by a person.
+    await h.journal.appendItem(
+      { provider: 'orca', clientMessageId: 'turn-0' },
+      {
+        kind: 'turn',
+        turnId: 'turn-0',
+        providerTurnId: 'turn-0',
+        state: 'running',
+        startedAt: NOW
+      },
+      { fence: h.fence(), turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+    )
+    expect(await h.rig.stop()).toMatchObject({ ok: true })
+    await h.journal.appendItem(
+      { provider: 'orca', clientMessageId: 'turn-0' },
+      {
+        kind: 'turn',
+        turnId: 'turn-0',
+        providerTurnId: 'turn-0',
+        state: 'completed',
+        outcome: 'cancellation',
+        startedAt: NOW,
+        completedAt: NOW + 2
+      },
+      { fence: h.fence(), turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+    )
+    h.advanceClock(10)
+
+    // Coordinator mail resumes the worker on turn-1 (non-person send), which then hits 404.
+    const resumed = h.rig.send('resume work', undefined, {
+      internal: true,
+      from: { kind: 'agent', senders: [], orchestration: null }
+    })
+    expect(await resumed.result).toMatchObject({ ok: true })
+    await h.rig.settleAccepted(resumed.id, 'accepted')
+    h.advanceClock(10)
+
+    const failed = await h.appendFailedTurnFromNotice('turn-1', ANTIGRAVITY_NOT_FOUND_WARNING)
+    await escalateChatWorkerError(failed.failure, h.deps)
+
+    expect(await h.hostContinuations()).toHaveLength(1)
+    const mail = h.coordinatorMail()
+    expect(mail).toHaveLength(1)
+    expect(mail[0]!.type).toBe('status')
+  })
+
+  it('escalates normally instead of dropping the failure if runtimeFence changes before beforeRun', async () => {
+    const h = await createSupervisedHarness()
+    const failed = await h.appendFailedTurnFromNotice('turn-1', ANTIGRAVITY_NOT_FOUND_WARNING)
+
+    // Simulate runtimeFence bumping between getRecord and beforeRun without the worker moving on.
+    const realGetRecord = h.store.getRecord.bind(h.store)
+    let calls = 0
+    h.store.getRecord = (id) => {
+      const rec = realGetRecord(id)
+      if (id === WORKER && rec && ++calls >= 2) {
+        return { ...rec, lease: { ...rec.lease, runtimeFence: rec.lease.runtimeFence + 1 } }
+      }
+      return rec
+    }
+
+    await escalateChatWorkerError(failed.failure, h.deps)
+    expect(await h.hostContinuations()).toHaveLength(0)
+    const mail = h.coordinatorMail()
+    expect(mail).toHaveLength(1)
+    expect(mail[0]!.type).toBe('escalation')
+  })
 })

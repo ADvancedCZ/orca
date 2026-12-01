@@ -169,7 +169,7 @@ export async function escalateChatWorkerError(
           dispatchId: dispatch.id,
           request,
           isDispatchCurrent: () => dispatchCurrent() && !db.isWorkerStopRequested(dispatch.id),
-          recordContinued: () => {
+          recordContinued: () =>
             sendWorkerReport(
               db,
               { kind: 'local', dispatch },
@@ -193,7 +193,6 @@ export async function escalateChatWorkerError(
               autoContinueReportId(dispatch.id),
               deps
             )
-          }
         })
         if (
           outcome === 'continued' ||

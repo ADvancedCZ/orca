@@ -155,6 +155,18 @@ function readInput(
           operation.afterSequence
         )
       }
+    case 'submission-with-tag': {
+      const row = scope.db
+        .prepare(`SELECT message_id FROM journal_submission_attempts
+        WHERE session_id=? AND epoch=? AND current=1 AND fingerprint=?
+          AND dispatch_state<>'rejected' AND substr(message_id, 15, 16)=?
+        LIMIT 1`)
+        .get(...scope.prefix, operation.fingerprint, operation.tag)
+      return {
+        kind: operation.kind,
+        messageId: row ? String(scope.examined(row).message_id) : null
+      }
+    }
     case 'latest-accepted-handover': {
       const row = scope.db
         .prepare(`SELECT accepted_handover_sequence FROM journal_chat_state
