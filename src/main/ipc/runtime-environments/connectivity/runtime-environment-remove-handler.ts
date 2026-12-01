@@ -72,6 +72,8 @@ export function registerRuntimeEnvironmentRemoveHandler({
         invalidateTransport,
         store,
         getUserDataPath()
+      ).catch((error: unknown) =>
+        console.warn('[runtime-environments] transport invalidation failed:', error)
       )
       closeLegacySelectorTransport(args.selector, removed.id)
       return { removed: redactRuntimeEnvironment(removed) }

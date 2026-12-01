@@ -1,6 +1,7 @@
 import { watchRuntimeEnvironmentRegistry } from './runtime-environment-preference'
 import { readSavedRuntimeEnvironmentIds } from './runtime-environment-saved-ids'
 import { onRuntimeEnvironmentTransportPublished } from '../connections/runtime-environment-transport-publication'
+import { retryRetainedCloses } from '../connections/run-every-cleanup'
 import type * as TransportRetirement from '../connections/runtime-environment-transport-retirement'
 
 const FIRST_RETRY_MS = 1_000
@@ -13,17 +14,25 @@ export type RemovedRuntimeEnvironmentReconcilerDeps = {
   /** Must act synchronously before its first await, so a same-ID re-add, which resolves through a
    *  later registry read, queues behind it. Rejects when any part failed. */
   retire: (environmentId: string) => Promise<void> | void
+  /** Each successful read, in the read's continuation; the one saved-state read of the pass. */
+  onSaved?: (saved: ReadonlySet<string>) => void
   /** Runs before each read, so nothing async separates a read's result from the retirement. */
   load?: () => Promise<void>
 }
 
-export type RemovedRuntimeEnvironmentReconciler = { request: () => void; stop: () => void }
+export type RemovedRuntimeEnvironmentReconciler = {
+  /** Settles once a pass that began after this call has read and acted. */
+  request: () => Promise<void>
+  stop: () => void
+}
 
 /** Retires the transports of servers that left the saved list, whoever removed them (Settings,
  *  `orca environment rm`, a script) (#20995), and keeps at it until the list and the held
  *  transports agree. Gone means listed by the last read, still holding a transport, or owed an
  *  earlier failed retirement, and not saved now. An unreadable registry proves nothing: it retires
- *  nothing and reads again on a bounded backoff, as does a failed or incomplete retirement.
+ *  nothing and reads again on a bounded backoff, as does a failed or incomplete retirement, and a
+ *  close that threw is retried by identity. A pass starts retirements without waiting for them,
+ *  so one slow close never holds back another server's removal.
  *  Limit, the same as Settings' Remove: retirement is eventual, not a fence. A dial already in
  *  flight when the registry is rewritten can open once more before it is retired. */
 export function createRemovedRuntimeEnvironmentReconciler(
@@ -34,26 +43,59 @@ export function createRemovedRuntimeEnvironmentReconciler(
   let stopped = false
   let running = false
   let requested = false
+  let waiters: (() => void)[] = []
   let retryMs = 0
   let retryTimer: ReturnType<typeof setTimeout> | undefined
 
-  const request = (): void => {
+  const request = (): Promise<void> => {
     if (stopped) {
-      return
+      return Promise.resolve()
     }
     requested = true
+    const done = new Promise<void>((resolve) => waiters.push(resolve))
     if (!running) {
       void run()
     }
+    return done
   }
   const retryLater = (): void => {
+    if (stopped) {
+      return
+    }
     retryMs = Math.min(Math.max(FIRST_RETRY_MS, retryMs * 2), MAX_RETRY_MS)
     clearTimeout(retryTimer)
-    retryTimer = setTimeout(request, retryMs)
+    retryTimer = setTimeout(() => void request(), retryMs)
     retryTimer.unref?.()
+  }
+  // Settles on its own: a failure, or the server still held afterwards, is owed to a later read.
+  const startRetirement = (environmentId: string): void => {
+    let retiring: Promise<void>
+    try {
+      retiring = Promise.resolve(deps.retire(environmentId))
+    } catch (error) {
+      retiring = Promise.reject(error)
+    }
+    void retiring
+      .then(
+        () => new Set(deps.listHeldIds()).has(environmentId),
+        (error: unknown) => {
+          console.warn('[runtime-environments] removed server retirement failed:', {
+            environmentId,
+            error
+          })
+          return true
+        }
+      )
+      .then((stillOwed) => {
+        if (stillOwed && !stopped) {
+          owed.add(environmentId)
+          retryLater()
+        }
+      })
   }
   // Returns whether the saved list and held transports now agree.
   const reconcileOnce = async (): Promise<boolean> => {
+    const closesSettled = retryRetainedCloses()
     await deps.load?.()
     const saved = await deps.readSaved()
     if (stopped || !saved) {
@@ -66,28 +108,16 @@ export function createRemovedRuntimeEnvironmentReconciler(
       }
     }
     lastSaved = saved
-    owed = removed
-    const settled = await Promise.allSettled(
-      [...removed].map(async (environmentId) => {
-        try {
-          await deps.retire(environmentId)
-        } catch (error) {
-          console.warn('[runtime-environments] removed server retirement failed:', {
-            environmentId,
-            error
-          })
-          throw error
-        }
-      })
-    )
-    const held = new Set(deps.listHeldIds())
-    // A later read decides whether one still held here was re-added or is still owed.
-    owed = new Set(
-      [...removed].filter(
-        (environmentId, index) => settled[index]?.status === 'rejected' || held.has(environmentId)
-      )
-    )
-    return owed.size === 0
+    owed = new Set()
+    for (const environmentId of removed) {
+      startRetirement(environmentId)
+    }
+    try {
+      deps.onSaved?.(saved)
+    } catch (error) {
+      console.warn('[runtime-environments] removed server state cleanup failed:', error)
+    }
+    return closesSettled
   }
   const run = async (): Promise<void> => {
     running = true
@@ -95,15 +125,20 @@ export function createRemovedRuntimeEnvironmentReconciler(
     try {
       while (requested && !stopped) {
         requested = false
+        const passWaiters = waiters
+        waiters = []
         let agreed = false
         try {
           agreed = await reconcileOnce()
         } catch (error) {
           console.warn('[runtime-environments] removed server reconcile failed:', error)
         }
+        for (const resolve of passWaiters) {
+          resolve()
+        }
         if (agreed) {
           retryMs = 0
-        } else if (!requested && !stopped) {
+        } else if (!requested) {
           retryLater()
         }
       }
@@ -115,7 +150,7 @@ export function createRemovedRuntimeEnvironmentReconciler(
   // before its removal; a fresh read decides.
   const stopPublications = onRuntimeEnvironmentTransportPublished((environmentId) => {
     if (!lastSaved?.has(environmentId)) {
-      request()
+      void request()
     }
   })
   return {
@@ -124,6 +159,9 @@ export function createRemovedRuntimeEnvironmentReconciler(
       stopped = true
       clearTimeout(retryTimer)
       stopPublications()
+      for (const resolve of waiters.splice(0)) {
+        resolve()
+      }
     }
   }
 }
@@ -142,7 +180,7 @@ export function watchRemovedRuntimeEnvironmentTransports(userDataPath: string): 
   })
   const stopWatch = watchRuntimeEnvironmentRegistry(
     userDataPath,
-    reconciler.request,
+    () => void reconciler.request(),
     'Removed server'
   )
   return () => {

@@ -33,6 +33,7 @@ import { declareWslHostClient } from '../../../wsl/host-lifecycle/wsl-host-clien
 import { onWslHostIdleStopCleared } from '../../../wsl/host-lifecycle/wsl-host-idle-stop'
 import { declarePairedDesktopAccount } from './paired-desktop-account-declaration'
 import { noteRuntimeEnvironmentTransportPublished } from './runtime-environment-transport-publication'
+import { closeOrRetain } from './run-every-cleanup'
 
 type CachedRuntimeConnection = {
   pairingKey: string
@@ -106,7 +107,7 @@ export function closeRemoteRuntimeRequestConnection(environmentId: string): void
   retireRuntimeEnvironmentStatusOwner(environmentId)
   const cached = requestConnections.get(environmentId)
   requestConnections.delete(environmentId)
-  cached?.connection.close()
+  closeOrRetain(() => cached?.connection.close())
   closeRemoteRuntimeSharedControlConnection(environmentId)
 }
 
@@ -220,7 +221,7 @@ export function closeRemoteRuntimeSharedControlConnection(environmentId: string)
   const cached = sharedControlConnections.get(environmentId)
   sharedControlConnections.delete(environmentId)
   clearSharedControlAnswerSource(environmentId)
-  cached?.connection.close()
+  closeOrRetain(() => cached?.connection.close())
 }
 
 /** This desktop signed in, out or switched: every paired host it holds open hears the new account. */

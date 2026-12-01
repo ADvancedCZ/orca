@@ -8,11 +8,24 @@ import type { Store } from '../../persistence/loading-store/store'
 
 type FakeBrowserHosts = {
   closed: string[]
+  published: string[]
+  /** `start:<id>@<rev>` or `close:<id>@<rev>` held until the test releases it. */
+  gates: Map<string, Promise<void>>
   start: (environmentId: string, pairingRevision: number) => Promise<void>
 }
 const { getPathMock, reads, browserHosts } = vi.hoisted(() => {
-  const hosts: FakeBrowserHosts = { closed: [], start: async () => {} }
-  return { getPathMock: vi.fn(), reads: { count: 0, failNext: 0 }, browserHosts: hosts }
+  const hosts: FakeBrowserHosts = {
+    closed: [],
+    published: [],
+    gates: new Map(),
+    start: async () => {}
+  }
+  const readState: { count: number; failNext: number; gate: Promise<void> | null } = {
+    count: 0,
+    failNext: 0,
+    gate: null
+  }
+  return { getPathMock: vi.fn(), reads: readState, browserHosts: hosts }
 })
 vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
@@ -30,7 +43,8 @@ vi.mock('./catalog/runtime-environment-saved-ids', async (importOriginal) => {
         reads.failNext -= 1
         return Promise.resolve(null)
       }
-      return actual.readSavedRuntimeEnvironmentIds(...args)
+      const gate = reads.gate ?? Promise.resolve()
+      return gate.then(() => actual.readSavedRuntimeEnvironmentIds(...args))
     }
   }
 })
@@ -55,7 +69,7 @@ vi.mock('./catalog/runtime-environment-session-reconcile', () => ({
 vi.mock('./catalog/runtime-environment-catalog-broadcast', () => ({
   publishRuntimeEnvironmentCatalogChanged: vi.fn()
 }))
-// The real host registry and route state behind a stand-in for the Electron-bound browser runtime.
+// The real host registry and route state, wired as the Electron-bound browser runtime wires them.
 vi.mock(
   '../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-runtime',
   async () => {
@@ -63,73 +77,118 @@ vi.mock(
       await import('../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-state')
     const { PairedRuntimeBrowserClientHostRegistry } =
       await import('../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-registry')
-    const { noteRuntimeEnvironmentTransportPublished } =
-      await import('./connections/runtime-environment-transport-publication')
+    const gate = (key: string): Promise<void> => browserHosts.gates.get(key) ?? Promise.resolve()
     const registry = new PairedRuntimeBrowserClientHostRegistry({
-      createComposition: (input) => ({
-        start: async () => ({
-          authorityRuntimeId: 'runtime',
-          authorityEpoch: 'epoch',
-          browserHostClientId: 'client',
-          browserHostGeneration: input.pairingRevision
-        }),
-        replaceAuthority: () => Promise.reject(new Error('unused')),
-        retirePage: async () => false,
-        hostsPage: () => false,
-        close: async () => {
-          browserHosts.closed.push(`${input.environmentId}@${input.pairingRevision}`)
-          return true
-        },
-        whenClosed: async () => {}
-      })
+      createComposition: (input) => {
+        const host = `${input.environmentId}@${input.pairingRevision}`
+        return {
+          start: async () => {
+            await gate(`start:${host}`)
+            return {
+              authorityRuntimeId: 'runtime',
+              authorityEpoch: 'epoch',
+              browserHostClientId: 'client',
+              browserHostGeneration: input.pairingRevision
+            }
+          },
+          replaceAuthority: () => Promise.reject(new Error('unused')),
+          retirePage: async () => false,
+          hostsPage: () => false,
+          close: async () => {
+            await gate(`close:${host}`)
+            browserHosts.closed.push(host)
+            return true
+          },
+          whenClosed: async () => {}
+        }
+      }
     })
     const retire = (environmentId: string, error?: Error): Promise<boolean> => {
-      state.clientHostRouteIdentities.delete(environmentId)
+      state.retirePairedRuntimeBrowserClientHostRoute(environmentId)
       return registry.retireEnvironment(environmentId, error)
     }
     state.registerPairedRuntimeBrowserClientHostPageQuery(() => false)
     state.registerPairedRuntimeBrowserClientHostRetirement(retire)
     browserHosts.start = async (environmentId, pairingRevision) => {
+      const startedAtEpoch = state.pairedRuntimeBrowserClientHostRouteEpoch(environmentId)
       await registry.start({ environmentId, pairingRevision, authorityRuntimeId: 'runtime' })
-      const storageScope = `${environmentId}@${pairingRevision}`
-      state.clientHostRouteIdentities.set(environmentId, {
-        authorityConnectionIdentity: storageScope,
-        pairingAuthorityConnectionIdentity: storageScope,
-        legacyAuthorityConnectionIdentity: storageScope,
+      const scope = `${environmentId}@${pairingRevision}`
+      const route = {
+        authorityConnectionIdentity: scope,
+        pairingAuthorityConnectionIdentity: scope,
+        legacyAuthorityConnectionIdentity: scope,
         orcaProfileId: 'profile',
-        executionHostIdentity: storageScope,
-        legacyExecutionHostIdentity: storageScope,
-        storageScope
-      })
-      noteRuntimeEnvironmentTransportPublished(environmentId)
+        executionHostIdentity: scope,
+        legacyExecutionHostIdentity: scope,
+        storageScope: scope
+      }
+      if (
+        state.publishPairedRuntimeBrowserClientHostRoute(environmentId, route, startedAtEpoch) ===
+        'retired'
+      ) {
+        throw new Error('paired_runtime_browser_client_host_retired')
+      }
+      browserHosts.published.push(scope)
     }
     return { retirePairedRuntimeBrowserClientHostEnvironment: retire }
   }
 )
 
 import { startRemovedServerFixture } from './catalog/removed-server-test-fixture'
-import { registerRuntimeEnvironmentHandlers } from './runtime-environments'
+import {
+  invalidateRuntimeEnvironmentTransport,
+  registerRuntimeEnvironmentHandlers
+} from './runtime-environments'
 import { onRuntimeEnvironmentTransportGenerationRetired } from './connections/runtime-environment-transport-generation'
 import { getPairedRuntimeBrowserClientRouteIdentity } from '../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-state'
+
+import { publishRuntimeEnvironmentCatalogChanged } from './catalog/runtime-environment-catalog-broadcast'
+import { RemoteRuntimeSharedControlConnection } from '../../../shared/remote-runtime/control/remote-runtime-shared-control-connection'
 
 const userDataPath = mkdtempSync(join(tmpdir(), 'orca-removed-desktop-'))
 getPathMock.mockReturnValue(userDataPath)
 let fixture: Awaited<ReturnType<typeof startRemovedServerFixture>>
 const settings = { activeRuntimeEnvironmentId: null }
-// oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: registration on this path reads only these three; every handler that would use more is mocked above
-const store = {
-  getSettings: () => settings,
-  updateSettings: () => settings,
-  getSshTargets: () => []
-} as unknown as Store
+const storeFor = (getSshTargets: () => never[]): Store =>
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: registration on this path reads only these three; every handler that would use more is mocked above
+  ({
+    getSettings: () => settings,
+    updateSettings: () => settings,
+    getSshTargets
+  }) as unknown as Store
+const store = storeFor(() => [])
 
 const settle = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+const held = (): Promise<void> & { release: () => void; fail: (error: Error) => void } => {
+  let release = (): void => {}
+  let fail = (_error: Error): void => {}
+  const promise = new Promise<void>((resolve, reject) => {
+    release = resolve
+    fail = reject
+  })
+  return Object.assign(promise, { release, fail })
+}
+// The saved list as `orca environment rm` and re-pairing leave it, written from outside the app.
+const saved = new Map<string, number | undefined>()
+const write = (): void =>
+  fixture.save([...saved].map(([id, pairingRevision]) => ({ id, pairingRevision })))
+const remove = (...ids: string[]): void => {
+  ids.forEach((id) => saved.delete(id))
+  write()
+}
+const readd = (id: string, pairingRevision: number): void => {
+  saved.set(id, pairingRevision)
+  write()
+}
 
 beforeAll(async () => {
   fixture = await startRemovedServerFixture(userDataPath)
-  // Loads the stand-in browser runtime, as opening a paired browser page would.
+  // Loads the browser runtime stand-in, as opening a paired browser page would.
   await import('../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-runtime')
-  fixture.save([{ id: fixture.keptId }, { id: 'quiet' }, { id: 'late' }, { id: 'same' }])
+  for (const id of [fixture.keptId, 'quiet', 'late', 'same', 'slow', 'quick', 'race', 'child']) {
+    saved.set(id, undefined)
+  }
+  write()
   await registerRuntimeEnvironmentHandlers(store)
 })
 afterAll(() => {
@@ -143,9 +202,9 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     await settle(500)
     expect(fixture.held().has('quiet')).toBe(true)
 
-    // Both reads this change triggers fail; nothing writes the registry again.
+    // Every read this change triggers fails; nothing writes the registry again.
     reads.failNext = 2
-    fixture.save([{ id: fixture.keptId }, { id: 'late' }, { id: 'same' }])
+    remove('quiet')
 
     await vi.waitFor(() => expect(fixture.held().has('quiet')).toBe(false), { timeout: 5_000 })
     expect(fixture.held().has(fixture.keptId)).toBe(true)
@@ -153,9 +212,9 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
 
   it('retires a transport that publishes after the removal scan, with no further write', async () => {
     const before = reads.count
-    fixture.save([{ id: fixture.keptId }, { id: 'same' }])
+    remove('late')
     await vi.waitFor(() => expect(reads.count).toBeGreaterThan(before), { timeout: 5_000 })
-    await settle(300)
+    await vi.waitFor(() => expect(fixture.held().has('late')).toBe(false), { timeout: 5_000 })
 
     // A caller that resolved `late` before the write opens its socket only now.
     fixture.dial('late')
@@ -173,17 +232,139 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
       readded = true
       // Re-paired under the same id as soon as the removal is acted on, before its cleanup settles.
       setImmediate(() => {
-        fixture.save([{ id: fixture.keptId }, { id: 'same', pairingRevision: 2 }])
+        readd('same', 2)
         void browserHosts.start('same', 2)
       })
     })
 
-    fixture.save([{ id: fixture.keptId }])
+    remove('same')
     await vi.waitFor(() => expect(browserHosts.closed).toContain('same@1'), { timeout: 5_000 })
     await settle(1_500)
     stopListening()
 
     expect(browserHosts.closed).not.toContain('same@2')
     expect(getPairedRuntimeBrowserClientRouteIdentity('same')?.storageScope).toBe('same@2')
+  })
+
+  it("retires another server while one server's browser close is still pending", async () => {
+    await browserHosts.start('slow', 1)
+    const slowClose = held()
+    browserHosts.gates.set('close:slow@1', slowClose)
+    fixture.dial('quick')
+    remove('slow')
+    await vi.waitFor(() => expect(getPairedRuntimeBrowserClientRouteIdentity('slow')).toBeNull(), {
+      timeout: 5_000
+    })
+
+    remove('quick')
+
+    await vi.waitFor(() => expect(fixture.held().has('quick')).toBe(false), { timeout: 5_000 })
+    expect(browserHosts.closed).not.toContain('slow@1')
+    slowClose.release()
+    await vi.waitFor(() => expect(browserHosts.closed).toContain('slow@1'), { timeout: 5_000 })
+  })
+
+  it('never publishes the route of a start that began before its removal, and serves the re-added host', async () => {
+    const oldStart = held()
+    browserHosts.gates.set('start:race@1', oldStart)
+    const oldOutcome = browserHosts.start('race', 1).then(
+      () => 'published',
+      (error: Error) => error.message
+    )
+    remove('race')
+    await vi.waitFor(() => expect(fixture.held().has('race')).toBe(false), { timeout: 5_000 })
+    readd('race', 2)
+    const replacement = browserHosts.start('race', 2)
+
+    oldStart.release()
+
+    await expect(oldOutcome).resolves.toBe('paired_runtime_browser_client_host_retired')
+    await replacement
+    expect(browserHosts.published).not.toContain('race@1')
+    expect(getPairedRuntimeBrowserClientRouteIdentity('race')?.storageScope).toBe('race@2')
+  })
+
+  it('runs every sibling past a throwing one and keeps retrying a failed close after a same-id re-add', async () => {
+    const heard: string[] = []
+    let firstThrew = false
+    const stopFirst = onRuntimeEnvironmentTransportGenerationRetired((environmentId) => {
+      if (environmentId === 'child' && !firstThrew) {
+        firstThrew = true
+        throw new Error('listener failed')
+      }
+    })
+    const stopSecond = onRuntimeEnvironmentTransportGenerationRetired((id) => heard.push(id))
+    fixture.dial('child')
+    await settle(300)
+    const realClose = RemoteRuntimeSharedControlConnection.prototype.close
+    const closedFor = new Set<RemoteRuntimeSharedControlConnection>()
+    const failed: RemoteRuntimeSharedControlConnection[] = []
+    const closeSpy = vi
+      .spyOn(RemoteRuntimeSharedControlConnection.prototype, 'close')
+      .mockImplementation(function (this: RemoteRuntimeSharedControlConnection, error?: Error) {
+        if (failed.length === 0) {
+          failed.push(this)
+          throw new Error('close failed')
+        }
+        realClose.call(this, error)
+        closedFor.add(this)
+      })
+
+    remove('child')
+    await vi.waitFor(() => expect(failed).toHaveLength(1), { timeout: 5_000 })
+    readd('child', 2)
+
+    expect(heard).toContain('child')
+    await vi.waitFor(() => expect(closedFor.has(failed[0])).toBe(true), {
+      timeout: 5_000
+    })
+    closeSpy.mockRestore()
+    stopFirst()
+    stopSecond()
+  })
+
+  it("settles Settings' Remove only with the browser release, rejecting with its failure", async () => {
+    const unhandled = vi.fn()
+    process.on('unhandledRejection', unhandled)
+    await browserHosts.start(fixture.keptId, 1)
+    const close = held()
+    browserHosts.gates.set(`close:${fixture.keptId}@1`, close)
+    let settled = false
+    const invalidation = invalidateRuntimeEnvironmentTransport(fixture.keptId).finally(() => {
+      settled = true
+    })
+    // Status reactivation finishes meanwhile; the release is still held.
+    await settle(500)
+    expect(settled).toBe(false)
+
+    close.fail(new Error('release failed'))
+
+    await expect(invalidation).rejects.toThrow('release failed')
+    await settle(50)
+    process.off('unhandledRejection', unhandled)
+    expect(unhandled).not.toHaveBeenCalled()
+  })
+
+  it('lets only the replacing registration act once an older one resumes', async () => {
+    vi.mocked(publishRuntimeEnvironmentCatalogChanged).mockClear()
+    const readHold = held()
+    reads.gate = readHold
+    const before = reads.count
+    remove('quick')
+    // The first registration's watch is now waiting on its read.
+    await vi.waitFor(() => expect(reads.count).toBeGreaterThan(before), { timeout: 5_000 })
+    const startupHold = held()
+    const staleSshTargets = vi.fn(() => [])
+    const stale = registerRuntimeEnvironmentHandlers(storeFor(staleSshTargets), startupHold)
+    const replacement = registerRuntimeEnvironmentHandlers(store)
+
+    reads.gate = null
+    readHold.release()
+    startupHold.release()
+    await Promise.all([stale, replacement])
+    await settle(500)
+
+    expect(publishRuntimeEnvironmentCatalogChanged).not.toHaveBeenCalled()
+    expect(staleSshTargets).not.toHaveBeenCalled()
   })
 })

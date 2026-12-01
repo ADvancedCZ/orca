@@ -59,12 +59,14 @@ import {
   getActivePairedRuntimeBrowserOrcaProfileId,
   getPairedRuntimeBrowserClientRouteIdentity,
   pairedRuntimeBrowserClientHostId,
+  pairedRuntimeBrowserClientHostRouteEpoch,
   pairedRuntimeBrowserClientHostsPage,
+  publishPairedRuntimeBrowserClientHostRoute,
+  retirePairedRuntimeBrowserClientHostRoute,
   registerPairedRuntimeBrowserClientHostPageQuery,
   registerPairedRuntimeBrowserClientHostRetirement,
   type ClientHostRouteIdentity
 } from './paired-runtime-browser-client-host-state'
-import { noteRuntimeEnvironmentTransportPublished } from '../../../ipc/runtime-environments/connections/runtime-environment-transport-publication'
 
 export {
   configurePairedRuntimeBrowserClientHostsForOrcaProfile,
@@ -180,6 +182,8 @@ export async function startPairedRuntimeBrowserClientHost(options: {
   environment: KnownRuntimeEnvironment
   authorityRuntimeId: string
 }): Promise<BrowserClientHostLeaseAuthority> {
+  // Captured before any await: a retirement after this point voids this start's route.
+  const startedAtEpoch = pairedRuntimeBrowserClientHostRouteEpoch(options.environment.id)
   const orcaProfileId = getActivePairedRuntimeBrowserOrcaProfileId()
   if (!orcaProfileId) {
     throw new Error('paired_runtime_browser_client_host_profile_unavailable')
@@ -217,11 +221,16 @@ export async function startPairedRuntimeBrowserClientHost(options: {
     environmentLabel: options.environment.name,
     ...authorityIdentity
   })
-  const previous = clientHostRouteIdentities.get(options.environment.id)
-  clientHostRouteIdentities.set(options.environment.id, routeIdentity)
-  // A host that finishes starting after its server's removal scan must still be retired.
-  noteRuntimeEnvironmentTransportPublished(options.environment.id)
-  if (JSON.stringify(previous) !== JSON.stringify(routeIdentity)) {
+  const published = publishPairedRuntimeBrowserClientHostRoute(
+    options.environment.id,
+    routeIdentity,
+    startedAtEpoch
+  )
+  if (published === 'retired') {
+    // Its server was removed or re-paired while this start ran; the queued retirement closes it.
+    throw new Error('paired_runtime_browser_client_host_retired')
+  }
+  if (published === 'changed') {
     notifyRouteProfilesChanged()
   }
   return authority
@@ -242,7 +251,7 @@ export function retirePairedRuntimeBrowserClientHostEnvironment(
   environmentId: string,
   error?: Error
 ): Promise<boolean> {
-  if (clientHostRouteIdentities.delete(environmentId)) {
+  if (retirePairedRuntimeBrowserClientHostRoute(environmentId)) {
     notifyRouteProfilesChanged()
   }
   return browserClientHosts.retireEnvironment(environmentId, error)

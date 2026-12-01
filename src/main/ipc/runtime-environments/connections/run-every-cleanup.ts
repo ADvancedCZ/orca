@@ -1,22 +1,4 @@
-/** Runs every cleanup step even when an earlier one throws or rejects; settles once all have, and
- *  rejects with the first failure so the caller can keep owing the cleanup. */
-export async function runEveryCleanup(steps: readonly (() => unknown)[]): Promise<void> {
-  const settled = await Promise.allSettled(
-    steps.map((step) => {
-      try {
-        return Promise.resolve(step())
-      } catch (error) {
-        return Promise.reject(error)
-      }
-    })
-  )
-  const failure = settled.find((result) => result.status === 'rejected')
-  if (failure) {
-    throw failure.reason
-  }
-}
-
-/** Synchronous form: every step runs; the first throw is rethrown after the last step. */
+/** Runs every step even when an earlier one throws; rethrows the first failure after the last. */
 export function runEveryStep(steps: readonly (() => void)[]): void {
   let failed = false
   let failure: unknown
@@ -33,4 +15,31 @@ export function runEveryStep(steps: readonly (() => void)[]): void {
   if (failed) {
     throw failure
   }
+}
+
+const retainedCloses = new Set<() => void>()
+
+/** Closes now; a close that throws is kept by identity and retried until it succeeds, whatever
+ *  later happens to its server id (a same-id re-add must not orphan a still-live old socket). */
+export function closeOrRetain(close: () => void): void {
+  try {
+    close()
+  } catch (error) {
+    retainedCloses.add(close)
+    throw error
+  }
+}
+
+/** Retries every retained close; true once none is left. */
+export function retryRetainedCloses(): boolean {
+  // Deleting the current entry while iterating a Set is safe.
+  for (const close of retainedCloses) {
+    try {
+      close()
+      retainedCloses.delete(close)
+    } catch (error) {
+      console.warn('[runtime-environments] retained close failed again:', error)
+    }
+  }
+  return retainedCloses.size === 0
 }

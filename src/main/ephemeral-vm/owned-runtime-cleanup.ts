@@ -64,6 +64,8 @@ export async function cleanupOwnedEphemeralVmRuntime(
           invalidateRuntimeEnvironmentTransport,
           store,
           userDataPath
+        ).catch((error: unknown) =>
+          console.warn('[runtime-environments] transport invalidation failed:', error)
         )
       })
     } catch {

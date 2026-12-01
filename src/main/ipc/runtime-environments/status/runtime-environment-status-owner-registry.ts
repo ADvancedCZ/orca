@@ -10,6 +10,7 @@ import { createRuntimeEnvironmentStatusOwner } from './runtime-environment-statu
 import { isRuntimeEnvironmentManuallyDisconnected } from '../connectivity/runtime-environment-manual-disconnect'
 import type * as Transports from '../connections/runtime-environment-request-connections'
 import { noteRuntimeEnvironmentTransportPublished } from '../connections/runtime-environment-transport-publication'
+import { closeOrRetain } from '../connections/run-every-cleanup'
 
 type RegistryTransports = Pick<
   typeof Transports,
@@ -105,7 +106,7 @@ export function createRuntimeEnvironmentStatusOwnerRegistry({
   function retireRuntimeEnvironmentStatusOwner(environmentId: string): void {
     const status = statusOwners.get(environmentId)
     statusOwners.delete(environmentId)
-    status?.owner.dispose()
+    closeOrRetain(() => status?.owner.dispose())
   }
 
   return {

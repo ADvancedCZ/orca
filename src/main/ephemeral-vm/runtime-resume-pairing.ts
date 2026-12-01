@@ -39,7 +39,9 @@ export async function applyResumedRuntimePairing(args: {
     : refreshed
   // Why also on an unchanged endpoint: the VM restarted, so any open socket is already dead.
   // Why after the probe: reconnecting first would dial with a token about to be replaced.
-  void args.invalidateTransport(args.environmentId)
+  void Promise.resolve(args.invalidateTransport(args.environmentId)).catch((error: unknown) =>
+    console.warn('[runtime-environments] transport invalidation failed:', error)
+  )
   return outcome
 }
 

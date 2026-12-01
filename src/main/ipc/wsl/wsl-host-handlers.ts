@@ -83,7 +83,10 @@ async function createService(args: WslHostHandlerArgs): Promise<WslHostService |
     userDataPath: args.getUserDataPath,
     ...runGate,
     ...wslHostWindowPublishers,
-    pairingChanged: (environmentId) => void args.invalidateTransport(environmentId),
+    pairingChanged: (environmentId) =>
+      void Promise.resolve(args.invalidateTransport(environmentId)).catch((error: unknown) =>
+        console.warn('[runtime-environments] transport invalidation failed:', error)
+      ),
     ready: (environmentId, distro) => {
       void getRuntimeEnvironmentStatus(args.getUserDataPath(), environmentId, undefined, {
         reconnect: true

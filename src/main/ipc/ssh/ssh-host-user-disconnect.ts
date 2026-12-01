@@ -48,7 +48,9 @@ export async function disconnectRuntimeEnvironmentForUser(
   { userDataPath, invalidateTransport }: RuntimeLayer
 ): Promise<void> {
   markRuntimeEnvironmentManuallyDisconnected(environmentId)
-  void invalidateTransport(environmentId)
+  void Promise.resolve(invalidateTransport(environmentId)).catch((error: unknown) =>
+    console.warn('[runtime-environments] transport invalidation failed:', error)
+  )
   // Retain disconnected evidence for renderers that missed the teardown event.
   await getRuntimeEnvironmentStatusOwner(userDataPath, environmentId)
 }

@@ -47,9 +47,15 @@ export function watchRuntimeEnvironmentPreference(
   // Renderers cache the catalog; CLI edits reach them only through this watch.
   onRegistryChanged: () => void = () => {}
 ): () => void {
+  let stopped = false
+  // A repair still awaiting its read when the watch stops must not write settings.
+  const fencedStore: PreferenceStore = {
+    getSettings: () => store.getSettings(),
+    updateSettings: (...args) => (stopped ? store.getSettings() : store.updateSettings(...args))
+  }
   const repairPreference = async (): Promise<void> => {
     try {
-      await readSettingsWithRuntimeEnvironmentPreference(store, userDataPath)
+      await readSettingsWithRuntimeEnvironmentPreference(fencedStore, userDataPath)
     } catch (error) {
       console.warn('[runtime-environments] Active Server preference repair failed:', error)
     }
@@ -60,11 +66,14 @@ export function watchRuntimeEnvironmentPreference(
     userDataPath,
     async () => {
       await repairPreference()
-      onRegistryChanged()
+      if (!stopped) {
+        onRegistryChanged()
+      }
     },
     'Active Server preference'
   )
   return () => {
+    stopped = true
     clearImmediate(initialCheck)
     stopRegistryWatch()
   }

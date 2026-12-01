@@ -32,10 +32,7 @@ vi.mock('./runtime-environment-saved-ids', async (importOriginal) => {
 })
 
 import { startRemovedServerFixture } from './removed-server-test-fixture'
-import {
-  createRemovedRuntimeEnvironmentReconciler,
-  watchRemovedRuntimeEnvironmentTransports
-} from './runtime-environment-removed-transports'
+import { watchRemovedRuntimeEnvironmentTransports } from './runtime-environment-removed-transports'
 
 const userDataPath = mkdtempSync(join(tmpdir(), 'orca-removed-headless-'))
 getPathMock.mockReturnValue(userDataPath)
@@ -86,68 +83,5 @@ describe('headless serve: a server removed outside the app stops redialing', () 
     fixture.dial('late')
 
     await vi.waitFor(() => expect(fixture.held().has('late')).toBe(false), { timeout: 5_000 })
-  })
-
-  it('keeps the transport of a server re-added under the same id', async () => {
-    fixture.save([{ id: fixture.keptId }, { id: 'same' }])
-    stopWatch = watchRemovedRuntimeEnvironmentTransports(userDataPath)
-    fixture.dial('same')
-    fixture.save([{ id: fixture.keptId }])
-    await vi.waitFor(() => expect(fixture.held().has('same')).toBe(false), { timeout: 5_000 })
-
-    fixture.save([{ id: fixture.keptId }, { id: 'same', pairingRevision: 2 }])
-    await afterWatchPass()
-    fixture.dial('same')
-    // Past the first backoff retry, so any retirement still owed for the old one has run.
-    await settle(1_500)
-
-    expect(fixture.held().has('same')).toBe(true)
-  })
-})
-
-describe('createRemovedRuntimeEnvironmentReconciler', () => {
-  it('owes a failed retirement and retries it on a backoff with no further request', async () => {
-    vi.useFakeTimers()
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const held = new Set(['gone', 'sibling'])
-    const retire = vi.fn((environmentId: string) => {
-      if (environmentId === 'gone' && retire.mock.calls.length === 1) {
-        throw new Error('close failed')
-      }
-      held.delete(environmentId)
-    })
-    const reconciler = createRemovedRuntimeEnvironmentReconciler({
-      readSaved: async () => new Set<string>(),
-      listHeldIds: () => held,
-      retire
-    })
-
-    reconciler.request()
-    await vi.advanceTimersByTimeAsync(0)
-    expect(held).toEqual(new Set(['gone']))
-    await vi.advanceTimersByTimeAsync(1_000)
-
-    expect(held.size).toBe(0)
-    reconciler.stop()
-    warn.mockRestore()
-    vi.useRealTimers()
-  })
-
-  it('retires nothing once stopped, even when its read was already in flight', async () => {
-    let finishRead: (saved: Set<string>) => void = () => {}
-    const retire = vi.fn()
-    const reconciler = createRemovedRuntimeEnvironmentReconciler({
-      readSaved: () => new Promise((resolve) => (finishRead = resolve)),
-      listHeldIds: () => ['gone'],
-      retire
-    })
-
-    reconciler.request()
-    await settle(0)
-    reconciler.stop()
-    finishRead(new Set())
-    await settle(0)
-
-    expect(retire).not.toHaveBeenCalled()
   })
 })

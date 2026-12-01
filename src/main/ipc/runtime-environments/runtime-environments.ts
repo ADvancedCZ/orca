@@ -43,7 +43,7 @@ import {
   createRemovedRuntimeEnvironmentReconciler,
   type RemovedRuntimeEnvironmentReconciler
 } from './catalog/runtime-environment-removed-transports'
-import { runEveryCleanup } from './connections/run-every-cleanup'
+import { closeOrRetain, runEveryStep } from './connections/run-every-cleanup'
 import { retireMobileDesktopRelayEnvironment } from './mobile-relay/runtime-environment-mobile-relay-hosts'
 import { watchRuntimeEnvironmentPreference } from './catalog/runtime-environment-preference'
 import { publishRuntimeEnvironmentCatalogChanged } from './catalog/runtime-environment-catalog-broadcast'
@@ -54,12 +54,13 @@ const remoteRuntimeSubscriptions = new Map<string, RetainedRemoteRuntimeSubscrip
 const getUserDataPath = getRuntimeEnvironmentRegistryRoot
 
 function closeSubscriptionsForEnvironment(environmentId: string): void {
-  for (const pending of pendingSubscriptions.values()) {
-    if (pending.environmentId === environmentId) {
-      pending.close()
-    }
-  }
-  closeEstablishedSubscriptionsForEnvironment(environmentId)
+  // Every sibling closes even when an earlier one throws; a pending setup keeps its own entry.
+  runEveryStep([
+    ...[...pendingSubscriptions.values()]
+      .filter((pending) => pending.environmentId === environmentId)
+      .map((pending) => () => pending.close()),
+    () => void closeEstablishedSubscriptionsForEnvironment(environmentId)
+  ])
 }
 
 function closeEstablishedSubscriptionsForEnvironment(environmentId: string): number {
@@ -73,7 +74,7 @@ function closeEstablishedSubscriptionsForEnvironment(environmentId: string): num
     remoteRuntimeSubscriptions.delete(subscriptionId)
     // Isolate close and notification failures so neither strands this environment's sibling subscriptions.
     try {
-      subscription.close()
+      closeOrRetain(() => subscription.close())
     } catch (error) {
       console.warn('[runtime-environments] subscription close failed during retirement:', error)
     }
@@ -101,17 +102,28 @@ onRuntimeEnvironmentTransportGenerationRetired((environmentId) => {
 /** Every step starts before this returns, browser host retirement included, so a same-ID
  *  replacement that resolves later queues behind it; one failed step skips no other. */
 function retireEnvironmentTransports(environmentId: string): Promise<void> {
-  return runEveryCleanup([
-    () => retireRemoteRuntimeTransports(environmentId),
-    () => closeSubscriptionsForEnvironment(environmentId),
-    () => retireMobileDesktopRelayEnvironment(environmentId),
-    () => resetDesktopBrowserBridgeEnvironment(environmentId),
-    () =>
-      retireLoadedPairedRuntimeBrowserClientHostEnvironment(
-        environmentId,
-        new Error('Runtime environment transport was invalidated')
-      )
-  ])
+  const error = new Error('Runtime environment transport was invalidated')
+  const released = retireLoadedPairedRuntimeBrowserClientHostEnvironment(environmentId, error)
+  const browser = Promise.resolve(released).then(() => undefined)
+  try {
+    runEveryStep([
+      () => retireRemoteRuntimeTransports(environmentId),
+      () => closeSubscriptionsForEnvironment(environmentId),
+      () => retireMobileDesktopRelayEnvironment(environmentId),
+      () => resetDesktopBrowserBridgeEnvironment(environmentId)
+    ])
+  } catch (failure) {
+    // The browser release still settles first; the sibling failure is what the caller owes.
+    return browser.then(
+      () => {
+        throw failure
+      },
+      () => {
+        throw failure
+      }
+    )
+  }
+  return browser
 }
 
 /** Servers anything on this desktop holds open: sockets, status owners, streams, browser routes. */
@@ -127,14 +139,20 @@ function listHeldEnvironmentIds(): Set<string> {
   return held
 }
 
-/** Returns once the environment's client-hosted browser pages have been released. */
+/** Settles once the environment's client-hosted browser pages are released and its status is
+ *  reactivated; rejects when either failed, so a partition clear knows the release did not finish. */
 export async function invalidateRuntimeEnvironmentTransport(environmentId: string): Promise<void> {
-  // Same-ID re-pairing must retire every transport authenticated as the former peer.
-  const retiring = retireEnvironmentTransports(environmentId)
-  await reactivateRuntimeEnvironmentStatus(environmentId)
-  await retiring.catch((error) => {
-    console.warn('[runtime-environments] transport invalidation failed:', error)
-  })
+  // Same-ID re-pairing must retire every transport authenticated as the former peer. Both are
+  // settled on every path, with rejection handling attached before either can fail.
+  const [released, reactivated] = await Promise.allSettled([
+    retireEnvironmentTransports(environmentId),
+    reactivateRuntimeEnvironmentStatus(environmentId)
+  ])
+  for (const result of [released, reactivated]) {
+    if (result.status === 'rejected') {
+      throw result.reason
+    }
+  }
 }
 
 /** CLI update/rollback re-pairing needs a new status owner to publish the saved revision to renderers. */
@@ -151,40 +169,45 @@ async function reactivateRuntimeEnvironmentStatus(environmentId: string): Promis
   ;(await getRuntimeEnvironmentStatusOwner(userDataPath, environmentId)).activate()
 }
 
-/** One registry read proves which servers are gone; their sessions and port forwards go with them. */
-async function retireStateOfRemovedEnvironments(store: Store): Promise<void> {
-  const known = await readSavedRuntimeEnvironmentIds(getUserDataPath())
+/** The removal read also proves which servers' sessions and port forwards are gone. */
+function retireStateOfRemovedEnvironments(store: Store, known: ReadonlySet<string>): void {
   try {
     reconcileOrphanedRuntimeSessions(store, known)
   } catch (error) {
     console.warn('[runtime-environments] orphaned session reconcile failed:', error)
   }
-  await forgetPortForwardsOfRemovedEnvironments(known)
+  void forgetPortForwardsOfRemovedEnvironments(known).catch((error: unknown) => {
+    console.warn('[runtime-environments] removed server port forward cleanup failed:', error)
+  })
 }
 
 const pendingSubscriptions = new Map<string, PendingRuntimeSubscription>()
 let stopPreferenceWatch: (() => void) | undefined
-let removedServers: RemovedRuntimeEnvironmentReconciler | undefined
+let activeRegistration: RemovedRuntimeEnvironmentReconciler | undefined
 
 export async function registerRuntimeEnvironmentHandlers(
   store: Store,
   hostInitialization?: Promise<void>
 ): Promise<void> {
   stopPreferenceWatch?.()
-  removedServers?.stop()
+  activeRegistration?.stop()
   // Settings' Remove invalidates its server itself; a CLI or script removal only rewrites the
-  // registry, and the server's sockets would otherwise redial until restart (#20995).
+  // registry, and the server's sockets would otherwise redial until restart (#20995). One read
+  // per pass decides transports, sessions and port forwards alike.
   const reconciler = createRemovedRuntimeEnvironmentReconciler({
     readSaved: () => readSavedRuntimeEnvironmentIds(getUserDataPath()),
     listHeldIds: listHeldEnvironmentIds,
-    retire: retireEnvironmentTransports
+    retire: retireEnvironmentTransports,
+    onSaved: (known) => retireStateOfRemovedEnvironments(store, known)
   })
-  removedServers = reconciler
+  activeRegistration = reconciler
+  // A replaced registration's continuations must not mutate or publish anything.
+  const isActive = (): boolean => activeRegistration === reconciler
   stopPreferenceWatch = watchRuntimeEnvironmentPreference(store, getUserDataPath(), async () => {
-    reconciler.request()
-    // CLI and recipe removals skip the Settings path; drop their session partitions here too.
-    await retireStateOfRemovedEnvironments(store)
-    publishRuntimeEnvironmentCatalogChanged()
+    await reconciler.request()
+    if (isActive()) {
+      publishRuntimeEnvironmentCatalogChanged()
+    }
   })
   for (const pending of pendingSubscriptions.values()) {
     pending.close()
@@ -235,17 +258,21 @@ export async function registerRuntimeEnvironmentHandlers(
       recordRemoteLayoutFrame(store, environmentId, method, response)
   })
   await hostInitialization
+  if (!isActive()) {
+    return
+  }
   await holdLaunchReconnectOptOuts(store.getSshTargets?.() ?? [])
-  reconciler.request()
-  await retireStateOfRemovedEnvironments(store)
+  await reconciler.request()
+  const environments = isActive() ? await listEnvironments(getUserDataPath()) : []
   await Promise.all(
-    (await listEnvironments(getUserDataPath())).map(async (environment) => {
+    environments.map(async (environment) => {
       if (
+        isActive() &&
         !isRuntimeEnvironmentManuallyDisconnected(environment.id) &&
         !isGatedOffWslHost(environment)
       ) {
         const owner = await getRuntimeEnvironmentStatusOwner(getUserDataPath(), environment.id)
-        if (!isRuntimeEnvironmentManuallyDisconnected(environment.id)) {
+        if (isActive() && !isRuntimeEnvironmentManuallyDisconnected(environment.id)) {
           owner.activate()
         }
       }

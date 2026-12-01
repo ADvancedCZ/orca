@@ -1,3 +1,5 @@
+import { runEveryStep } from './run-every-cleanup'
+
 const generationByEnvironment = new Map<string, number>()
 const MAX_TRACKED_ENVIRONMENTS = 512
 let generationSequence = 0
@@ -28,9 +30,8 @@ export function advanceRuntimeEnvironmentTransportGeneration(environmentId: stri
     evictedGeneration = Math.max(evictedGeneration, generationByEnvironment.get(oldest.value) ?? 0)
     generationByEnvironment.delete(oldest.value)
   }
-  for (const listener of retirementListeners) {
-    listener(environmentId)
-  }
+  // Every owner hears the retirement even when an earlier one throws.
+  runEveryStep([...retirementListeners].map((listener) => () => listener(environmentId)))
 }
 
 export function _getRuntimeEnvironmentTransportGenerationCacheSize(): number {
