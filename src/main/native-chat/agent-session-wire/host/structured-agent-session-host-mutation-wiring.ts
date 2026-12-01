@@ -101,13 +101,7 @@ export function createStructuredAgentSessionHostMutationContext(
     wakeDelivery: (sessionId) => input.conversationDelivery.loop.wake(sessionId),
     stopAgent: (sessionId, ending) => input.lifetime.stopAgent(sessionId, ending),
     wakeQueuedDrain: (sessionId) => input.queued.drain.schedule(sessionId),
-    usageLimit: {
-      inForce: (sessionId, cut) =>
-        input.host.usageLimitContinue?.resumeAuthority().inForce(sessionId, cut) ??
-        Promise.resolve(false),
-      settled: (sessionId) =>
-        input.host.usageLimitContinue?.resumeAuthority().settled(sessionId) ?? true
-    },
+    usageLimit: () => input.host.usageLimitContinue?.resumeAuthority(),
     acquireAborts: input.runtimeState.acquireAborts,
     now: input.now
   }

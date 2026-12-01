@@ -31,8 +31,7 @@ import {
 } from './structured-agent-session-queued-gate'
 import { refuse } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
 import { admitQueuedMessage } from './structured-agent-session-queued-mail'
-import { resumeStructuredQueue } from './structured-agent-session-queued-pause'
-import { structuredQueueResumeHeldByUsageLimit } from './structured-agent-session-queue-resume-guard'
+import { resumeStructuredQueueOutsideUsageLimit } from './structured-agent-session-queue-resume-guard'
 import {
   mutateStructuredAgentSession,
   type StructuredAgentSessionMutationContext
@@ -312,12 +311,9 @@ export function resumeStructuredAgentQueue(
     run: async (ctx) => ({
       ok: true,
       value: {
-        resumed:
-          !(await structuredQueueResumeHeldByUsageLimit(
-            ctx.journal,
-            params.envelope.sessionId,
-            context.usageLimit
-          )) && (await resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt))
+        resumed: await resumeStructuredQueueOutsideUsageLimit(ctx, params.envelope.sessionId, () =>
+          context.usageLimit?.()
+        )
       }
     }),
     // Replay must not lift a newer pause.

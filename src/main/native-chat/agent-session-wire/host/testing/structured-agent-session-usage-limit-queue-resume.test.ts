@@ -17,12 +17,14 @@ afterEach(async () => rig?.dispose())
 
 async function limitedChatWithQueuedMail() {
   let clock = NOW
+  let witness = 'account-a'
   rig = await createQueuedMessageTestRig({
     now: () => clock,
     usageLimitAutoContinue: {
       isEnabled: () => false,
       isWorkspaceAsleep: () => false,
-      subscribe: () => () => {}
+      subscribe: () => () => {},
+      accountWitness: () => witness
     }
   })
   const current = rig
@@ -42,9 +44,13 @@ async function limitedChatWithQueuedMail() {
   expect(await current.queuePause()).toEqual({ reason: 'failed' })
   return {
     current,
+    journal,
     card: mail.value.queued.messageId,
     setClock: (at: number) => {
       clock = at
+    },
+    moveAccount: () => {
+      witness = 'account-b'
     }
   }
 }
@@ -79,6 +85,31 @@ it('leaves the usage-limit pause to a send on its way, and keeps it when that se
   await current.settleRejected(direct.id, 'usage limit reached')
   await eventually(async () => expect(await current.queuePause()).toEqual({ reason: 'failed' }))
   expect(await current.handoff(card)).toBeUndefined()
+  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
+  await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
+})
+
+it("refuses when the chat's account moves during Resume's last pause read", async () => {
+  const { current, journal, card, setClock, moveAccount } = await limitedChatWithQueuedMail()
+  setClock(RESET + 1)
+  const queue = journal.queuedMessages
+  const pauses = queue.pauses.bind(queue)
+  let reads = 0
+  // The guard reads pauses once, then the writer reads them last, right before its tombstone.
+  queue.pauses = async () => {
+    const read = await pauses()
+    reads += 1
+    if (reads === 2) {
+      moveAccount()
+    }
+    return read
+  }
+  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: false } })
+  queue.pauses = pauses
+  expect(reads).toBe(2)
+  expect(await current.queuePause()).toEqual({ reason: 'failed' })
+  expect(await current.handoff(card)).toBeUndefined()
+  // A new Resume attributes the moved account and decides again.
   expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
   await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
 })

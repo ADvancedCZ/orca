@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { structuredQueueResumeHeldByUsageLimit } from './structured-agent-session-queue-resume-guard'
-import { usageLimitInForce } from '../recovery/structured-agent-session-usage-limit-in-force'
+import { usageLimitResumeDecision } from '../recovery/structured-agent-session-usage-limit-in-force'
 import type { HostUsageLimitCut } from '../recovery/structured-agent-session-usage-limit-chain'
 
 const NOW = 1_800_000_000_000
@@ -26,51 +26,49 @@ function journal(cuts: (HostUsageLimitCut | null)[], pending: { acceptedSequence
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the guard reads only these journal members.
   return fake as unknown as Parameters<typeof structuredQueueResumeHeldByUsageLimit>[0]
 }
-const limit = (inForce: boolean, settled = true) => ({
-  inForce: async () => inForce,
-  settled: () => settled
+const limit = (held: boolean, stillValid = true) => ({
+  decide: async () =>
+    held ? { held: true as const } : { held: false as const, stillValid: () => stillValid }
 })
+const heldBy = async (...args: Parameters<typeof structuredQueueResumeHeldByUsageLimit>) =>
+  (await structuredQueueResumeHeldByUsageLimit(...args)).held
 
 it('leaves the pause to a send on its way even while that send hides the cut', async () => {
-  const held = await structuredQueueResumeHeldByUsageLimit(
-    journal([null, null], [{ acceptedSequence: 11 }]),
-    's',
-    limit(false)
+  expect(await heldBy(journal([null, null], [{ acceptedSequence: 11 }]), 's', limit(false))).toBe(
+    true
   )
-  expect(held).toBe(true)
   // A send from before the pause began lifts nothing, so it does not hold Resume.
-  expect(
-    await structuredQueueResumeHeldByUsageLimit(
-      journal([null, null], [{ acceptedSequence: 9 }]),
-      's',
-      limit(false)
-    )
-  ).toBe(false)
+  expect(await heldBy(journal([null, null], [{ acceptedSequence: 9 }]), 's', limit(false))).toBe(
+    false
+  )
 })
 
-it('refuses at the write boundary when the cut or its account moved after the decision', async () => {
+it('holds when the limit is in force or the cut moved during the reads', async () => {
   const stays = cut(NOW - 1)
-  expect(
-    await structuredQueueResumeHeldByUsageLimit(journal([stays, cut(NOW + 1)]), 's', limit(false))
-  ).toBe(true)
-  expect(
-    await structuredQueueResumeHeldByUsageLimit(journal([stays, stays]), 's', limit(false, false))
-  ).toBe(true)
-  expect(
-    await structuredQueueResumeHeldByUsageLimit(journal([stays, stays]), 's', limit(false))
-  ).toBe(false)
-  expect(
-    await structuredQueueResumeHeldByUsageLimit(journal([stays, stays]), 's', limit(true))
-  ).toBe(true)
+  expect(await heldBy(journal([stays, cut(NOW + 1)]), 's', limit(false))).toBe(true)
+  expect(await heldBy(journal([stays, stays]), 's', limit(true))).toBe(true)
+  const free = await structuredQueueResumeHeldByUsageLimit(
+    journal([stays, stays]),
+    's',
+    limit(false, false)
+  )
+  // The account check is the caller's, at the write boundary.
+  expect(free.held === false && free.stillValid()).toBe(false)
 })
 
 function holds(settledAfterAttribute: boolean) {
   let attributed = false
+  let binding = { witness: 'account', launchFence: 1, runtimeFence: 1 }
   return {
-    bindingHolds: () => attributed && settledAfterAttribute,
-    attributionBinding: () => undefined,
+    bindingHolds: (_id: string, _host: unknown, current: unknown) =>
+      attributed && settledAfterAttribute && current === binding,
+    attributionBinding: () => binding,
     attribute: async () => {
       attributed = true
+    },
+    /** As a later sweep does: a new, equally valid binding. */
+    republish: () => {
+      binding = { ...binding }
     },
     withSwitchReset: <T>(_id: string, read: T) => read,
     verdict: (_id: string, limited: { resetsAt: number }) => ({
@@ -84,13 +82,27 @@ function holds(settledAfterAttribute: boolean) {
 }
 
 it('holds on unsettled attribution, but never on a genuinely unknown reset', async () => {
-  const host = { store: { getRecord: () => null } }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the fake holds ignore the host.
-  const anyHost = host as unknown as Parameters<typeof usageLimitInForce>[1]
+  const host = {} as Parameters<typeof usageLimitResumeDecision>[1]
   const now = () => NOW
-  expect(await usageLimitInForce(holds(false), anyHost, 's', cut(), now)).toBe(true)
-  expect(await usageLimitInForce(holds(true), anyHost, 's', cut(), now)).toBe(false)
-  expect(await usageLimitInForce(holds(true), anyHost, 's', cut(NOW + 1), now)).toBe(true)
+  const decide = async (h: ReturnType<typeof holds>, read: HostUsageLimitCut) =>
+    (await usageLimitResumeDecision(h, host, 's', read, now)).held
+  expect(await decide(holds(false), cut())).toBe(true)
+  expect(await decide(holds(true), cut())).toBe(false)
+  expect(await decide(holds(true), cut(NOW + 1))).toBe(true)
   // The boundary is the reset itself, as Continue's.
-  expect(await usageLimitInForce(holds(true), anyHost, 's', cut(NOW), now)).toBe(false)
+  expect(await decide(holds(true), cut(NOW))).toBe(false)
+})
+
+it("checks the decision's own account binding at the write boundary, not a later valid one", async () => {
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the fake holds ignore the host.
+  const host = {} as Parameters<typeof usageLimitResumeDecision>[1]
+  const h = holds(true)
+  const decision = await usageLimitResumeDecision(h, host, 's', cut(NOW - 1), () => NOW)
+  if (decision.held) {
+    throw new Error('expected a free decision')
+  }
+  expect(decision.stillValid()).toBe(true)
+  h.republish()
+  expect(decision.stillValid()).toBe(false)
 })

@@ -38,12 +38,14 @@ export async function markStructuredQueueReopen(
   }
 }
 
+/** `stillValid` runs after the last read, with nothing awaited before the tombstone is appended. */
 export async function resumeStructuredQueue(
   journal: Pick<AgentSessionJournal, 'queuedMessages' | 'appendQueueResume'>,
   fence: number,
-  receipt?: JournalOperationReceipt
+  receipt?: JournalOperationReceipt,
+  stillValid: () => boolean = () => true
 ): Promise<boolean> {
-  if ((await structuredQueuePauses(journal)).length === 0) {
+  if ((await structuredQueuePauses(journal)).length === 0 || !stillValid()) {
     return false
   }
   await journal.appendQueueResume(fence, receipt)

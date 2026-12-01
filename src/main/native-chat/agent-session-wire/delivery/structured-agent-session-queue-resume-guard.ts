@@ -5,8 +5,15 @@ import {
 } from '../../agent-session-journal/queued-messages/queued-message-pause'
 import type { HostUsageLimitCut } from '../recovery/structured-agent-session-usage-limit-chain'
 import { usageLimitContinueIdentity } from '../recovery/structured-agent-session-usage-limit-chain'
-import type { UsageLimitResumeAuthority } from '../recovery/structured-agent-session-usage-limit-in-force'
-import { structuredQueuePauses } from './structured-agent-session-queued-pause'
+import type {
+  UsageLimitResumeAuthority,
+  UsageLimitResumeDecision
+} from '../recovery/structured-agent-session-usage-limit-in-force'
+import {
+  resumeStructuredQueue,
+  structuredQueuePauses
+} from './structured-agent-session-queued-pause'
+import type { JournalOperationReceipt } from '../../agent-session-journal/writing/journal-row-writer'
 
 type GuardJournal = Pick<AgentSessionJournal, 'queuedMessages' | 'reads'> & {
   reads: Pick<AgentSessionJournal['reads'], 'usageLimitCut' | 'pendingSubmissions'>
@@ -15,27 +22,48 @@ type GuardJournal = Pick<AgentSessionJournal, 'queuedMessages' | 'reads'> & {
 const cutIdentity = (cut: HostUsageLimitCut | null): string | null =>
   cut && usageLimitContinueIdentity(cut)
 
+const HELD: UsageLimitResumeDecision = { held: true }
+
 /** Whether a Resume must leave the queue held by a usage limit. Runs in the Resume's serialized
- *  mutation, before its write: the limit is in force or its account unsettled; or a send that lifts
- *  the usage-limit pause (a Continue) is on its way, whether or not the cut still reads (a pending
- *  send hides it), so that send delivers first and, refused or withdrawn, leaves the pause; or, at the
- *  write boundary, the cut or the account it was judged under moved. Refused, nothing is written and
- *  a new Resume decides again. */
+ *  mutation (the session writer orders every journal change; account changes are outside it):
+ *  held while the limit is in force or its account unsettled; while a send that lifts the
+ *  usage-limit pause (a Continue) is on its way, whether or not the cut still reads (a pending send
+ *  hides it), so that send delivers first and, refused or withdrawn, leaves the pause; or when the
+ *  cut moved during these reads. Not held, the caller checks `stillValid` synchronously after its
+ *  last read, immediately before the tombstone; a refused Resume writes nothing. */
 export async function structuredQueueResumeHeldByUsageLimit(
   journal: GuardJournal,
   sessionId: string,
-  limit: UsageLimitResumeAuthority | undefined
-): Promise<boolean> {
+  authority: UsageLimitResumeAuthority | undefined
+): Promise<UsageLimitResumeDecision> {
   const cut = await journal.reads.usageLimitCut()
-  if (limit && (await limit.inForce(sessionId, cut))) {
-    return true
+  const decision = authority
+    ? await authority.decide(sessionId, cut)
+    : { held: false as const, stillValid: () => true }
+  if (decision.held) {
+    return HELD
   }
   const limitPause = (await structuredQueuePauses(journal)).find(failureHoldsMail)
   if (limitPause && queuePauseLiftOnItsWay(limitPause, await journal.reads.pendingSubmissions())) {
-    return true
+    return HELD
   }
-  if (cutIdentity(await journal.reads.usageLimitCut()) !== cutIdentity(cut)) {
-    return true
-  }
-  return cut !== null && limit !== undefined && !limit.settled(sessionId)
+  return cutIdentity(await journal.reads.usageLimitCut()) === cutIdentity(cut) ? decision : HELD
+}
+
+/** Resume, unless a usage limit holds the queue; the decision's account check runs after the last
+ *  read, immediately before the tombstone. */
+export async function resumeStructuredQueueOutsideUsageLimit(
+  ctx: {
+    journal: GuardJournal & Parameters<typeof resumeStructuredQueue>[0]
+    fence: number
+    operationReceipt?: JournalOperationReceipt
+  },
+  sessionId: string,
+  authority: () => UsageLimitResumeAuthority | undefined
+): Promise<boolean> {
+  const limit = await structuredQueueResumeHeldByUsageLimit(ctx.journal, sessionId, authority())
+  return (
+    !limit.held &&
+    resumeStructuredQueue(ctx.journal, ctx.fence, ctx.operationReceipt, limit.stillValid)
+  )
 }
