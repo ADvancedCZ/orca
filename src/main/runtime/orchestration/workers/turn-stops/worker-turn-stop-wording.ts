@@ -140,9 +140,14 @@ export function describeStop(stop: WorkerTurnStop, context: StopContext): string
           ? [
               'Orca continued this worker once automatically. Wait for it to report; if it stops again, Orca will escalate it.'
             ]
-          : chat
-            ? []
-            : describeNextStep(stop, context)),
+          : [
+              ...(stop.requestError.autoContinueExhausted
+                ? [
+                    'Orca already continued this worker once automatically on this dispatch and will not continue it again.'
+                  ]
+                : []),
+              ...(chat ? [] : describeNextStep(stop, context))
+            ]),
       ...(chat ? [] : [`Full output: orchestration worker-read --dispatch ${context.dispatchId}`])
     ].join('\n')
   }

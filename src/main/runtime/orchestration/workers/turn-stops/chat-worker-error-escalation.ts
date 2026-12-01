@@ -163,6 +163,7 @@ export async function escalateChatWorkerError(
       if (!dispatchCurrent()) {
         continue
       }
+      let autoContinueExhausted = false
       if (notFoundCandidate && !db.isWorkerStopRequested(dispatch.id)) {
         const outcome = await runAntigravityNotFoundContinue({
           db,
@@ -201,6 +202,7 @@ export async function escalateChatWorkerError(
         ) {
           continue
         }
+        autoContinueExhausted = outcome === 'budget-spent'
         // Auto-continue did not run (budget spent, host unavailable, or refused): re-check before escalating.
         if (!dispatchCurrent()) {
           continue
@@ -228,6 +230,7 @@ export async function escalateChatWorkerError(
               ...(detail ? { detail } : {}),
               ...(kind ? { kind } : {}),
               ...(limit ? { usageLimit: limit } : {}),
+              ...(autoContinueExhausted ? { autoContinueExhausted: true as const } : {}),
               facts: {
                 sessionId: request.sessionId,
                 agent: request.agent,
@@ -242,7 +245,8 @@ export async function escalateChatWorkerError(
                 ...(limit?.continuesAt !== undefined
                   ? { continuesAt: new Date(limit.continuesAt).toISOString() }
                   : {}),
-                ...(limit?.continues ? { orcaContinues: true } : {})
+                ...(limit?.continues ? { orcaContinues: true } : {}),
+                ...(autoContinueExhausted ? { autoContinueExhausted: true } : {})
               }
             }
           }

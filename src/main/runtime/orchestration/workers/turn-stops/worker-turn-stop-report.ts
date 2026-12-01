@@ -97,6 +97,8 @@ export type WorkerRequestError = {
   usageLimit?: UsageLimitFacts
   /** Orca automatically continued this worker once after the error; normal status notice, not an action alert. */
   autoContinued?: true
+  /** Orca already used this Dispatch's one automatic continuation; this recurrence escalates for coordinator action. */
+  autoContinueExhausted?: true
   /** A terminal's failure, held back like its other rests while it waits for mail; a chat's is not. */
   heldByWaits?: true
   /** What the coordinator's mail carries about the failed request. */

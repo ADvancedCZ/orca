@@ -275,6 +275,64 @@ describe('supervised Antigravity NOT_FOUND (code 404) one-shot auto-continue', (
     expect(allMail).toHaveLength(2)
     expect(allMail[1]!.type).toBe('escalation')
     expect(allMail[1]!.body).toContain(ANTIGRAVITY_NOT_FOUND_WARNING)
+    expect(allMail[1]!.body).toContain(
+      'Orca already continued this worker once automatically on this dispatch and will not continue it again.'
+    )
+    expect(JSON.parse(allMail[1]!.payload!)).toMatchObject({
+      dispatchId: h.dispatch!.id,
+      autoContinueExhausted: true
+    })
+  })
+
+  it('never replenishes the budget after a manual resume and long no-output wait, escalating with the already-continued fact', async () => {
+    const h = await createSupervisedHarness()
+    const first = await h.appendFailedTurnFromNotice('turn-1', ANTIGRAVITY_NOT_FOUND_WARNING)
+    await escalateChatWorkerError(first.failure, h.deps)
+
+    const continues = await h.hostContinuations()
+    expect(continues).toHaveLength(1)
+    const continueId = continues[0]!.clientMessageId
+    await h.rig.settleAccepted(continueId, 'resumed')
+    await h.journal.appendItem(
+      { provider: 'orca', clientMessageId: 'turn-2' },
+      {
+        kind: 'turn',
+        turnId: 'turn-2',
+        userItemId: agentJournalSubmissionKey(continueId),
+        state: 'completed',
+        outcome: 'success',
+        startedAt: NOW + 20,
+        completedAt: NOW + 25
+      },
+      { fence: h.fence(), turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+    )
+    h.advanceClock(30)
+
+    // Manual resume from the coordinator, followed by a 10+ minute no-output wait before a second 404.
+    const manualResume = h.rig.send('manual resume from coordinator', undefined, {
+      internal: true,
+      from: { kind: 'agent', senders: [], orchestration: null }
+    })
+    expect(await manualResume.result).toMatchObject({ ok: true })
+    await h.rig.settleAccepted(manualResume.id, 'accepted')
+    h.advanceClock(10 * 60_000 + 5_000)
+
+    const second = await h.appendFailedTurnFromNotice('turn-3', ANTIGRAVITY_NOT_FOUND_WARNING)
+    await escalateChatWorkerError(second.failure, h.deps)
+
+    expect(await h.hostContinuations()).toHaveLength(0)
+    const mail = h.coordinatorMail()
+    expect(mail).toHaveLength(2)
+    expect(mail[1]!.type).toBe('escalation')
+    expect(mail[1]!.body).toContain(ANTIGRAVITY_NOT_FOUND_WARNING)
+    expect(mail[1]!.body).toContain(
+      'Orca already continued this worker once automatically on this dispatch and will not continue it again.'
+    )
+    expect(JSON.parse(mail[1]!.payload!)).toMatchObject({
+      dispatchId: h.dispatch!.id,
+      requestId: second.turnItemId,
+      autoContinueExhausted: true
+    })
   })
 
   it('retains queued input and delivers it once, in order, after the automatic continuation completes', async () => {
