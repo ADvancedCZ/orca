@@ -35,7 +35,10 @@ vi.mock('./runtime-environment-saved-ids', async (importOriginal) => {
 })
 
 import { startRemovedServerFixture } from './removed-server-test-fixture'
-import { watchRemovedRuntimeEnvironmentTransports } from './runtime-environment-removed-transports'
+import {
+  createRemovedRuntimeEnvironmentReconciler,
+  watchRemovedRuntimeEnvironmentTransports
+} from './runtime-environment-removed-transports'
 
 const userDataPath = mkdtempSync(join(tmpdir(), 'orca-removed-headless-'))
 getPathMock.mockReturnValue(userDataPath)
@@ -83,5 +86,30 @@ describe('headless serve: a server removed outside the app stops redialing', () 
     fixture.dial('late')
 
     await vi.waitFor(() => expect(fixture.held().has('late')).toBe(false), { timeout: 5_000 })
+  })
+})
+
+describe('removed-server recovery backoff', () => {
+  it('advances once per cycle however many retirements fail together, and keeps retrying', async () => {
+    vi.useFakeTimers()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const readAt: number[] = []
+    const reconciler = createRemovedRuntimeEnvironmentReconciler({
+      readSaved: async () => {
+        readAt.push(Date.now())
+        return new Set<string>()
+      },
+      listHeldIds: () => ['a', 'b'],
+      retire: () => Promise.reject(new Error('close failed'))
+    })
+    const startedAt = Date.now()
+
+    void reconciler.request()
+    await vi.advanceTimersByTimeAsync(7_000)
+
+    expect(readAt.map((at) => at - startedAt)).toEqual([0, 1_000, 3_000, 7_000])
+    reconciler.stop()
+    warn.mockRestore()
+    vi.useRealTimers()
   })
 })

@@ -201,7 +201,8 @@ beforeAll(async () => {
   fixture = await startRemovedServerFixture(userDataPath)
   // Loads the browser runtime stand-in, as opening a paired browser page would.
   await import('../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-runtime')
-  for (const id of [fixture.keptId, 'quiet', 'late', 'same', 'slow', 'quick', 'race', 'child']) {
+  const ids = ['quiet', 'late', 'same', 'slow', 'quick', 'race', 'child', 'stuck']
+  for (const id of [fixture.keptId, ...ids]) {
     saved.set(id, undefined)
   }
   write()
@@ -342,6 +343,43 @@ describe('desktop: a server removed outside Settings stops redialing', () => {
     closeSpy.mockRestore()
     stopFirst()
     stopSecond()
+  })
+
+  it('closes an old socket whose close failed while its browser release is held, with no further write', async () => {
+    await browserHosts.start('stuck', 1)
+    const release = held()
+    browserHosts.gates.set('close:stuck@1', release)
+    fixture.dial('stuck')
+    await vi.waitFor(() => expect(fixture.held().has('stuck')).toBe(true), { timeout: 5_000 })
+    const realClose = RemoteRuntimeSharedControlConnection.prototype.close
+    const failed: RemoteRuntimeSharedControlConnection[] = []
+    const closed = new Set<RemoteRuntimeSharedControlConnection>()
+    const closeSpy = vi
+      .spyOn(RemoteRuntimeSharedControlConnection.prototype, 'close')
+      .mockImplementation(function (this: RemoteRuntimeSharedControlConnection, error?: Error) {
+        if (failed.length === 0) {
+          failed.push(this)
+          throw new Error('close failed')
+        }
+        realClose.call(this, error)
+        closed.add(this)
+      })
+
+    remove('stuck')
+    await vi.waitFor(() => expect(failed).toHaveLength(1), { timeout: 5_000 })
+
+    // Recovered on its own while the browser release is still held and nothing rewrites the list.
+    // Within one backoff step (1 s doubling) of the failure.
+    await vi.waitFor(() => expect(closed.has(failed[0])).toBe(true), { timeout: 10_000 })
+    expect(browserHosts.closed).not.toContain('stuck@1')
+    closeSpy.mockRestore()
+    release.release()
+
+    const before = reads.settled
+    readd('stuck', 2)
+    fixture.dial('stuck')
+    await afterNextRead(before)
+    expect(fixture.held().has('stuck')).toBe(true)
   })
 
   it("settles Settings' Remove only with the browser release, rejecting with its failure", async () => {

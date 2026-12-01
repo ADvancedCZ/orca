@@ -18,6 +18,17 @@ export function runEveryStep(steps: readonly (() => void)[]): void {
 }
 
 const retainedCloses = new Set<() => void>()
+const retentionListeners = new Set<() => void>()
+
+/** Hears every newly retained close, wherever it failed, so recovery need not wait for a pass. */
+export function onCloseRetained(listener: () => void): () => void {
+  retentionListeners.add(listener)
+  return () => retentionListeners.delete(listener)
+}
+
+export function hasRetainedCloses(): boolean {
+  return retainedCloses.size > 0
+}
 
 /** Closes now; a close that throws is kept by identity and retried until it succeeds, whatever
  *  later happens to its server id (a same-id re-add must not orphan a still-live old socket). */
@@ -26,6 +37,9 @@ export function closeOrRetain(close: () => void): void {
     close()
   } catch (error) {
     retainedCloses.add(close)
+    for (const listener of retentionListeners) {
+      listener()
+    }
     throw error
   }
 }

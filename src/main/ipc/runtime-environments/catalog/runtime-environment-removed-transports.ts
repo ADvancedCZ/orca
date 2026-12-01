@@ -1,7 +1,11 @@
 import { watchRuntimeEnvironmentRegistry } from './runtime-environment-preference'
 import { readSavedRuntimeEnvironmentIds } from './runtime-environment-saved-ids'
 import { onRuntimeEnvironmentTransportPublished } from '../connections/runtime-environment-transport-publication'
-import { retryRetainedCloses } from '../connections/run-every-cleanup'
+import {
+  hasRetainedCloses,
+  onCloseRetained,
+  retryRetainedCloses
+} from '../connections/run-every-cleanup'
 import type * as TransportRetirement from '../connections/runtime-environment-transport-retirement'
 
 const FIRST_RETRY_MS = 1_000
@@ -39,7 +43,9 @@ export function createRemovedRuntimeEnvironmentReconciler(
   deps: RemovedRuntimeEnvironmentReconcilerDeps
 ): RemovedRuntimeEnvironmentReconciler {
   let lastSaved: ReadonlySet<string> | null = null
+  let lastReadFailed = false
   let owed = new Set<string>()
+  let retiring = 0
   let stopped = false
   let running = false
   let requested = false
@@ -58,24 +64,38 @@ export function createRemovedRuntimeEnvironmentReconciler(
     }
     return done
   }
-  const retryLater = (): void => {
-    if (stopped) {
+  // The one recovery timer: armed at most once at a time, so failures that land together advance
+  // the backoff once, and reset only when everything owed has converged.
+  const scheduleRecovery = (): void => {
+    if (stopped || retryTimer) {
       return
     }
     retryMs = Math.min(Math.max(FIRST_RETRY_MS, retryMs * 2), MAX_RETRY_MS)
-    clearTimeout(retryTimer)
-    retryTimer = setTimeout(() => void request(), retryMs)
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      void request()
+    }, retryMs)
     retryTimer.unref?.()
+  }
+  const settleRecovery = (): void => {
+    if (lastReadFailed || owed.size > 0 || hasRetainedCloses()) {
+      scheduleRecovery()
+    } else if (retiring === 0) {
+      retryMs = 0
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
   }
   // Settles on its own: a failure, or the server still held afterwards, is owed to a later read.
   const startRetirement = (environmentId: string): void => {
-    let retiring: Promise<void>
+    let settled: Promise<void>
+    retiring += 1
     try {
-      retiring = Promise.resolve(deps.retire(environmentId))
+      settled = Promise.resolve(deps.retire(environmentId))
     } catch (error) {
-      retiring = Promise.reject(error)
+      settled = Promise.reject(error)
     }
-    void retiring
+    void settled
       .then(
         () => new Set(deps.listHeldIds()).has(environmentId),
         (error: unknown) => {
@@ -87,19 +107,20 @@ export function createRemovedRuntimeEnvironmentReconciler(
         }
       )
       .then((stillOwed) => {
-        if (stillOwed && !stopped) {
+        retiring -= 1
+        if (stillOwed) {
           owed.add(environmentId)
-          retryLater()
         }
+        settleRecovery()
       })
   }
-  // Returns whether the saved list and held transports now agree.
-  const reconcileOnce = async (): Promise<boolean> => {
-    const closesSettled = retryRetainedCloses()
+  const reconcileOnce = async (): Promise<void> => {
+    retryRetainedCloses()
     await deps.load?.()
     const saved = await deps.readSaved()
+    lastReadFailed = !saved
     if (stopped || !saved) {
-      return stopped
+      return
     }
     const removed = new Set<string>()
     for (const environmentId of [...(lastSaved ?? []), ...owed, ...deps.listHeldIds()]) {
@@ -117,35 +138,33 @@ export function createRemovedRuntimeEnvironmentReconciler(
     } catch (error) {
       console.warn('[runtime-environments] removed server state cleanup failed:', error)
     }
-    return closesSettled
   }
   const run = async (): Promise<void> => {
     running = true
-    clearTimeout(retryTimer)
     try {
       while (requested && !stopped) {
         requested = false
         const passWaiters = waiters
         waiters = []
-        let agreed = false
         try {
-          agreed = await reconcileOnce()
+          await reconcileOnce()
         } catch (error) {
+          lastReadFailed = true
           console.warn('[runtime-environments] removed server reconcile failed:', error)
         }
         for (const resolve of passWaiters) {
           resolve()
         }
-        if (agreed) {
-          retryMs = 0
-        } else if (!requested) {
-          retryLater()
-        }
+        // Re-scanned after the pass: a close retained by its own retirements counts here.
+        settleRecovery()
       }
     } finally {
       running = false
     }
   }
+  // A close retained anywhere (a stream, an old socket while a browser release is held) is
+  // retried on the recovery timer, not only when some later pass happens to run.
+  const stopRetention = onCloseRetained(scheduleRecovery)
   // A publication for a server the last read did not list may be a caller that resolved it
   // before its removal; a fresh read decides.
   const stopPublications = onRuntimeEnvironmentTransportPublished((environmentId) => {
@@ -159,6 +178,7 @@ export function createRemovedRuntimeEnvironmentReconciler(
       stopped = true
       clearTimeout(retryTimer)
       stopPublications()
+      stopRetention()
       for (const resolve of waiters.splice(0)) {
         resolve()
       }
