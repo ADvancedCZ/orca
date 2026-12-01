@@ -228,7 +228,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
     reportComposerError,
     focusComposer,
     transport,
-    sendHeld: submits.sendHeld
+    onSendHeld: submits.setSendHeld
   })
 
   const bot = useNativeChatBotHome(session, controller, transport, ownerWorktreeId, hostExecution)

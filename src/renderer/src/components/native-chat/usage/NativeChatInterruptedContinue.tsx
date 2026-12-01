@@ -1,14 +1,6 @@
 import { useNativeChatUsageLimitAutoContinue } from '@/components/native-chat/usage/use-native-chat-usage-limit-auto-continue'
 import { useNativeChatUsageLimitSendHeld } from './use-native-chat-usage-limit-send-held'
-import {
-  useCallback,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject
-} from 'react'
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Play } from 'lucide-react'
 import { useNativeChatViewGuard } from '../pane/ownership/native-chat-view-memory'
 import { Button } from '@/components/ui/button'
@@ -74,8 +66,8 @@ export function useNativeChatInterruptedContinuation(input: {
   /** The composer's send; false when the chat took nothing. */
   transport: NativeChatStructuredComposerTransport
   pending: readonly Pick<StructuredAgentSessionPendingSend, 'phase'>[]
-  /** Kept current with the usage-limit send hold, for sends pressed from a stale render. */
-  sendHeld?: RefObject<boolean>
+  /** Told the usage-limit send hold as it changes, for sends pressed from a stale render. */
+  onSendHeld?: (held: boolean) => void
 }): NativeChatInterruptedContinuation {
   const t = useTranslate()
   const { target, sessionId, reportComposerError, focusComposer, transport, agent } = input
@@ -123,12 +115,10 @@ export function useNativeChatInterruptedContinuation(input: {
     unresolvedUsageLimitCut,
     usageLimitContinueAt
   )
-  const { sendHeld } = input
+  const { onSendHeld } = input
   useLayoutEffect(() => {
-    if (sendHeld) {
-      sendHeld.current = usageLimitSendHeld
-    }
-  }, [sendHeld, usageLimitSendHeld])
+    onSendHeld?.(usageLimitSendHeld)
+  }, [onSendHeld, usageLimitSendHeld])
   // Kept with the chat tab: a view released while Continue is being asked returns without offering it again.
   const [attempt, setAttempt] = useNativeChatViewGuard(
     'interrupted-continue',

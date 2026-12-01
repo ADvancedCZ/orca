@@ -178,12 +178,11 @@ it('lets Resume deliver once a moved account has room, before the old reset', as
   if (!mail.ok || !('queued' in mail.value)) {
     throw new Error('Expected mail to queue behind the failed turn')
   }
+  const card = mail.value.queued.messageId
   expect(await pass(25_000, reading(0, NOW + 25_000))).toEqual([])
   expect(await pass(30_000, reading(0, NOW + 30_000))).toEqual([])
   expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
-  await eventually(async () =>
-    expect((await current.handoff(mail.value.queued.messageId))?.handedOverAt).toBeDefined()
-  )
+  await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
 })
 
 it('discards stale quota when the chat relaunches while its account is being resolved', async () => {

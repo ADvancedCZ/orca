@@ -1,7 +1,7 @@
 import type { NativeChatMessage } from '../../../../../../shared/native-chat/native-chat-types'
 // Reveal local actions at press and Resume after confirmed unpause; host delivery, queued drafts and Stop preserve reader position.
 
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createMembershipStore } from '../../../../../../shared/collections/membership-store'
 import {
   useNativeChatRevealLatest,
@@ -31,9 +31,9 @@ export function useStructuredNativeChatSubmitReveal(
   retryLaunch: () => void
   respond: StructuredController['respond']
   queuedMessages: StructuredAgentSessionQueuedMessagesController
-  /** A usage limit holds sends now (set by the chat's continuation), read when a send is pressed so
-   *  a control from a stale render sends nothing. */
-  sendHeld: RefObject<boolean>
+  /** The chat's continuation reports whether a usage limit holds sends; read when a send is pressed
+   *  so a control from a stale render sends nothing. */
+  setSendHeld: (held: boolean) => void
   /** What transcript rows act through: rewind, and other agents' waiting mail with its actions. */
   rows: {
     rewind: RowRewind
@@ -43,6 +43,9 @@ export function useStructuredNativeChatSubmitReveal(
 } {
   const { messageListRef, revealLatest, captureRevealLatest } = useNativeChatRevealLatest()
   const sendHeld = useRef(false)
+  const setSendHeld = useCallback((held: boolean) => {
+    sendHeld.current = held
+  }, [])
   const { respond, queuedMessages, capturePresentation, rewind } = controller
   const revealingRetryLaunch = useCallback(() => {
     if (startsHeld) {
@@ -160,7 +163,7 @@ export function useStructuredNativeChatSubmitReveal(
     retryLaunch: revealingRetryLaunch,
     respond: revealingRespond,
     queuedMessages: revealingQueue,
-    sendHeld,
+    setSendHeld,
     rows
   }
 }
