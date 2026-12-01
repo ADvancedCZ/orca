@@ -39,7 +39,7 @@ import {
 } from './workspace-cleanup-run-history'
 import { listEnabledWorkspaceCleanupRules } from './workspace-cleanup-enabled-rules'
 import { ChatHistorySweepSchedule } from './chat-history/chat-history-sweep-schedule'
-import { backfillDeletedWorkspaceAgentTranscripts } from './chat-history/deleted-workspace-agent-transcripts'
+import { backfillDeletedWorkspaceAgentTranscripts } from './chat-history/deleted-workspace-transcript-backfill'
 import type { ChatHistorySweepResult } from './chat-history/deleted-workspace-chat-history'
 
 // Let the window restore its terminals and session drafts before the first evidence read.
@@ -63,7 +63,6 @@ export type WorkspaceCleanupRunnerDeps = {
 
 /** Applies the user's cleanup rules to the workspaces this process owns, one run at a time. */
 export class WorkspaceCleanupRunner {
-  private readonly deps: WorkspaceCleanupRunnerDeps
   private current: Promise<WorkspaceCleanupRun> | null = null
   // Every caller asking for the same rules while one evaluation runs shares it: reopened pages, several clients.
   private readonly previews = new Map<string, Promise<WorkspaceCleanupPreview>>()
@@ -74,11 +73,9 @@ export class WorkspaceCleanupRunner {
   private chatHistoryParts: ReadonlySet<string> = new Set()
   private unsubscribe: (() => void) | null = null
   private readonly abort = new AbortController()
-
   private readonly chatHistory: ChatHistorySweepSchedule
 
-  constructor(deps: WorkspaceCleanupRunnerDeps) {
-    this.deps = deps
+  constructor(private readonly deps: WorkspaceCleanupRunnerDeps) {
     this.chatHistory = new ChatHistorySweepSchedule(deps.store, this.abort.signal)
   }
 
@@ -110,8 +107,8 @@ export class WorkspaceCleanupRunner {
     this.unsubscribe = null
     if (this.timer) {
       clearTimeout(this.timer)
+      this.timer = null
     }
-    this.timer = null
     this.nextRunAt = null
     this.abort.abort()
   }

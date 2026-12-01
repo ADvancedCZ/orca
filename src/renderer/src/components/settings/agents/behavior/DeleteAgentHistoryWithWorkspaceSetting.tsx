@@ -3,12 +3,11 @@ import { toast } from 'sonner'
 import { useTranslate } from '@/i18n/use-translate'
 import { useAppStore } from '@/store'
 import { useAppStateValue } from '@/store/retained-views/app-state-view'
-import { useRuntimeHostStatusSelector } from '@/store/slices/runtime-status/views/use-runtime-status-view'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { runtimeTargetForOwnerEnvironment } from '@/runtime/rpc/targets/runtime-client-target'
 import type { GlobalSettings } from '../../../../../../shared/settings/global-settings-types'
 import type { HostOwnedSettingKey } from '../../../../../../shared/settings/host-owned-settings'
-import { WORKSPACE_CLEANUP_AGENT_TRANSCRIPT_BACKFILL_CAPABILITY } from '../../../../../../shared/remote-runtime/protocol/worktree-runtime-capabilities'
+import { isDeleteAgentTranscriptsEnabled } from '../../../../../../shared/settings/workspace-chat-history-settings'
 import { errorMessage } from '../../../../../../shared/errors/error-message'
 import { Button } from '../../../ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../../ui/tooltip'
@@ -91,15 +90,6 @@ function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element |
   const query = useAppStateValue((state) => state.settingsSearchQuery)
   const environmentId =
     hostScope.target.kind === 'environment' ? hostScope.target.environmentId : null
-  const hostSupportsBackfillRpc = useRuntimeHostStatusSelector(
-    environmentId,
-    (entry) =>
-      entry?.status?.capabilities?.includes(
-        WORKSPACE_CLEANUP_AGENT_TRANSCRIPT_BACKFILL_CAPABILITY
-      ) === true
-  )
-  // Local host always runs this build; older remote hosts still sweep automatically on enable.
-  const supportsExplicitBackfill = environmentId === null || hostSupportsBackfillRpc
   // The row stays mounted while search hides it, so the size is read only when it can be seen.
   const diskUsage = useCodexHistoryDiskUsage(hostScope.target, matchesSettingsSearch(query, search))
   const updateFailedMessage = t(
@@ -107,15 +97,22 @@ function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element |
     "Couldn't update the setting on {{host}}.",
     { host: hostLabel }
   )
+  const backfillFailedMessage = t(
+    'components.settings.agents.deleteHistoryWithWorkspace.backfillFailed',
+    "Couldn't start deleting old history on {{host}}.",
+    { host: hostLabel }
+  )
   const { setting, update } = useHostSetting({
     owner: hostScope.target,
-    settingKey: 'deleteAgentTranscriptsWithWorkspace',
-    localSettings: settings,
+    settingKey: 'deleteAgentTranscriptsOnWorkspaceDelete',
+    localSettings: {
+      ...settings,
+      deleteAgentTranscriptsOnWorkspaceDelete: isDeleteAgentTranscriptsEnabled(settings)
+    },
     // The throwing variant, so a failed local save shows the toast instead of only logging.
     updateLocalSettings: updateSettingsOrThrow,
     updateFailedMessage
   })
-  const [confirmingLegacy, setConfirmingLegacy] = useState(false)
   const [backfillPrompt, setBackfillPrompt] = useState<{
     source: DeleteAgentHistoryBackfillSource
     usage: DeleteAgentHistoryBackfillUsage | null
@@ -137,7 +134,8 @@ function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element |
   }, [environmentId])
 
   if (setting.state === 'unsupported') {
-    return null
+    // An older remote host predates per-workspace deletion and still sweeps on enable, so ask first.
+    return <LegacyDeleteCliHistorySwitch {...props} />
   }
 
   const enabled = setting.state === 'ready' && setting.value
@@ -151,10 +149,6 @@ function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element |
   const handleToggle = (): void => {
     if (enabled) {
       void update(false)
-      return
-    }
-    if (!supportsExplicitBackfill) {
-      setConfirmingLegacy(true)
       return
     }
     void update(true).then((saved) => {
@@ -174,7 +168,7 @@ function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element |
     const target = runtimeTargetForOwnerEnvironment(environmentId)
     void callRuntimeRpc(target, 'workspaceCleanup.backfillAgentTranscripts', undefined).catch(
       (error: unknown) => {
-        toast.error(updateFailedMessage, { description: errorMessage(error) })
+        toast.error(backfillFailedMessage, { description: errorMessage(error) })
       }
     )
   }
@@ -242,39 +236,28 @@ function DeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element |
         onClose={() => setBackfillPrompt(null)}
         onConfirmDeleteOldHistory={handleConfirmDeleteOldHistory}
       />
-      <Dialog open={confirmingLegacy} onOpenChange={setConfirmingLegacy}>
-        <DialogContent surface="security">
-          <DialogHeader>
-            <DialogTitle>
-              {t(
-                'components.settings.agents.deleteHistoryWithWorkspace.cliConfirmTitle',
-                'Delete Claude Code and Codex history from deleted workspaces?'
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                'components.settings.agents.deleteHistoryWithWorkspace.cliConfirmDescription',
-                "Orca will delete Claude Code and Codex chats from workspaces that no longer exist, including ones deleted before today. Chats from workspaces you still have are kept. Deleted chats can't be recovered."
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmingLegacy(false)}>
-              {t('components.settings.agents.deleteHistoryWithWorkspace.cancel', 'Cancel')}
-            </Button>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                setConfirmingLegacy(false)
-                void update(true)
-              }}
-            >
-              {t('components.settings.agents.deleteHistoryWithWorkspace.turnOn', 'Turn on')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </>
+  )
+}
+
+/** Older remote hosts that predate per-workspace deletion still sweep old history immediately on enable. */
+function LegacyDeleteCliHistorySwitch(props: HistorySettingProps): React.JSX.Element {
+  const t = useTranslate()
+  return (
+    <HistoryDeletionSwitch
+      {...props}
+      settingKey="deleteAgentTranscriptsWithWorkspace"
+      search={getDeleteAgentHistorySearchEntry()}
+      whenUnsupported={null}
+      confirmTitle={t(
+        'components.settings.agents.deleteHistoryWithWorkspace.cliConfirmTitle',
+        'Delete Claude Code and Codex history from deleted workspaces?'
+      )}
+      confirmDescription={t(
+        'components.settings.agents.deleteHistoryWithWorkspace.cliConfirmDescription',
+        "Orca will delete Claude Code and Codex chats from workspaces that no longer exist, including ones deleted before today. Chats from workspaces you still have are kept. Deleted chats can't be recovered."
+      )}
+    />
   )
 }
 

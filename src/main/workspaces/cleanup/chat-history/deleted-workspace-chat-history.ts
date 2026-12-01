@@ -9,6 +9,7 @@ import {
   normalizeExecutionHostId
 } from '../../../../shared/execution-host/execution-host'
 import { WORKSPACE_CLEANUP_RULE_GRACE_MS } from '../../../../shared/workspace-cleanup/workspace-cleanup-evaluation'
+import { isDeleteAgentTranscriptsEnabled } from '../../../../shared/settings/workspace-chat-history-settings'
 import { listAiVaultSessions } from '../../../ai-vault/listing/cached-session-list'
 import { deleteHostAiVaultSessionsPermanently } from '../../../ai-vault/deletion/host-session-delete'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
@@ -85,16 +86,22 @@ export type ChatHistorySweepDeps = {
  */
 const SWEPT_AGENTS: ReadonlySet<AiVaultAgent> = new Set(['claude', 'codex'])
 
-export function isSweepableSession(session: SweptSession, now: number): boolean {
+export function isSweepableAgentSession(session: SweptSession): boolean {
   const modifiedAt = Date.parse(session.modifiedAt)
   return (
     normalizeExecutionHostId(session.executionHostId) === LOCAL_EXECUTION_HOST_ID &&
     SWEPT_AGENTS.has(session.agent) &&
     // A WSL distro's history is its own to clean, and reading it can boot the distro.
     !parseWslUncPath(session.filePath) &&
-    // Recently written history may belong to a workspace still in use or being recreated.
-    Number.isFinite(modifiedAt) &&
-    now - modifiedAt >= WORKSPACE_CLEANUP_RULE_GRACE_MS
+    Number.isFinite(modifiedAt)
+  )
+}
+
+export function isSweepableSession(session: SweptSession, now: number): boolean {
+  // Recently written history may belong to a workspace still in use or being recreated.
+  return (
+    isSweepableAgentSession(session) &&
+    now - Date.parse(session.modifiedAt) >= WORKSPACE_CLEANUP_RULE_GRACE_MS
   )
 }
 
@@ -140,9 +147,7 @@ export function deleteTranscriptTargets(
     targets,
     async (target) => {
       const check =
-        target.agent === 'codex'
-          ? isCodexRolloutStillIdleInGoneFolder
-          : isChatStillIdleInGoneFolder
+        target.agent === 'codex' ? isCodexRolloutStillIdleInGoneFolder : isChatStillIdleInGoneFolder
       return (await check(target.filePath, key, Date.now())) && (await stillGone())
     },
     stillGone
@@ -265,7 +270,7 @@ export function deleteChatHistoryOfDeletedWorkspaces(
       store,
       signal,
       getReferences,
-      () => includeTranscripts && store.getSettings().deleteAgentTranscriptsWithWorkspace === true
+      () => includeTranscripts && isDeleteAgentTranscriptsEnabled(store.getSettings())
     ),
     // A retry of chats left for later lists no transcripts and checks only those chats.
     listNativeChats: onlyOrcaChats

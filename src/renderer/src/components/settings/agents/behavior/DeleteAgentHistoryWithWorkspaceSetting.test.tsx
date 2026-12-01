@@ -2,7 +2,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDefaultSettings } from '../../../../../../shared/orca-profiles/constants'
-import { WORKSPACE_CLEANUP_AGENT_TRANSCRIPT_BACKFILL_CAPABILITY } from '../../../../../../shared/remote-runtime/protocol/worktree-runtime-capabilities'
 
 const mockCallRuntimeRpc = vi.fn()
 const mockUpdateSettingsOrThrow = vi.fn()
@@ -31,15 +30,7 @@ vi.mock('@/store/slices/runtime-status/views/use-runtime-status-view', () => ({
   useRuntimeHostStatusSelector: (
     environmentId: string | null,
     selector: (entry: unknown) => unknown
-  ) =>
-    selector(
-      environmentId
-        ? {
-            connectionState: 'connected',
-            status: { capabilities: [WORKSPACE_CLEANUP_AGENT_TRANSCRIPT_BACKFILL_CAPABILITY] }
-          }
-        : undefined
-    )
+  ) => selector(environmentId ? { connectionState: 'connected', status: {} } : undefined)
 }))
 
 vi.mock('./use-codex-history-disk-usage', () => ({
@@ -68,7 +59,7 @@ describe('DeleteAgentHistoryWithWorkspaceSetting', () => {
     // 1. Local host: switch starts checked, clicking writes false.
     const localSettings = {
       ...getDefaultSettings('/Users/test'),
-      deleteAgentTranscriptsWithWorkspace: true
+      deleteAgentTranscriptsOnWorkspaceDelete: true
     }
     const { rerender } = render(
       <TooltipProvider>
@@ -85,14 +76,14 @@ describe('DeleteAgentHistoryWithWorkspaceSetting', () => {
     fireEvent.click(localSwitch)
     await waitFor(() => {
       expect(mockUpdateSettingsOrThrow).toHaveBeenCalledWith({
-        deleteAgentTranscriptsWithWorkspace: false
+        deleteAgentTranscriptsOnWorkspaceDelete: false
       })
     })
     rerender(
       <TooltipProvider>
         <DeleteAgentHistoryWithWorkspaceSetting
           hostScope={{ target: { kind: 'local' }, available: true }}
-          settings={{ ...localSettings, deleteAgentTranscriptsWithWorkspace: false }}
+          settings={{ ...localSettings, deleteAgentTranscriptsOnWorkspaceDelete: false }}
         />
       </TooltipProvider>
     )
@@ -105,7 +96,7 @@ describe('DeleteAgentHistoryWithWorkspaceSetting', () => {
         return {
           settings: {
             deleteOrcaChatsWithWorkspace: true,
-            deleteAgentTranscriptsWithWorkspace: true
+            deleteAgentTranscriptsOnWorkspaceDelete: true
           }
         }
       }
@@ -114,7 +105,7 @@ describe('DeleteAgentHistoryWithWorkspaceSetting', () => {
         return {
           settings: {
             deleteOrcaChatsWithWorkspace: true,
-            deleteAgentTranscriptsWithWorkspace: false,
+            deleteAgentTranscriptsOnWorkspaceDelete: false,
             ...updates
           }
         }
@@ -146,7 +137,7 @@ describe('DeleteAgentHistoryWithWorkspaceSetting', () => {
     expect(mockCallRuntimeRpc).toHaveBeenCalledWith(
       { kind: 'environment', environmentId: 'env-ssh-1' },
       'settings.update',
-      { deleteAgentTranscriptsWithWorkspace: false },
+      { deleteAgentTranscriptsOnWorkspaceDelete: false },
       expect.any(Object)
     )
   })

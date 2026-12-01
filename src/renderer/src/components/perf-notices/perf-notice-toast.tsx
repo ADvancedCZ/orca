@@ -6,6 +6,7 @@ import { useAppStore } from '@/store/index'
 import { TRAILING_ACTIONS_CLASS_NAMES } from '@/components/ui/sonner'
 import { getEffectiveBrowserMemorySaverHours } from '../../../../shared/browser/guest-lifecycle/browser-memory-saver'
 import { withPerfNoticeOff } from '../../../../shared/perf-notices/perf-notice-settings'
+import { isDeleteAgentTranscriptsEnabled } from '../../../../shared/settings/workspace-chat-history-settings'
 import { errorMessage } from '../../../../shared/errors/error-message'
 import { formatBytes } from '../../../../shared/text/format-bytes'
 import { requestDeleteAgentHistoryTurnOn } from '../settings/agents/behavior/delete-agent-history-turn-on-request'
@@ -105,12 +106,12 @@ function copyFor(notice: PerfNotice): Copy {
           onClick: () => {
             const { settings, openSettingsTarget, openSettingsPage, updateSettingsOrThrow } =
               useAppStore.getState()
-            if (settings?.deleteAgentTranscriptsWithWorkspace === true) {
+            if (isDeleteAgentTranscriptsEnabled(settings)) {
               openSettingsTarget({ pane: 'agents', repoId: null, hostScope: { kind: 'local' } })
               openSettingsPage()
               return
             }
-            void updateSettingsOrThrow({ deleteAgentTranscriptsWithWorkspace: true }).then(
+            void updateSettingsOrThrow({ deleteAgentTranscriptsOnWorkspaceDelete: true }).then(
               () => {
                 requestDeleteAgentHistoryTurnOn({
                   bytes: notice.bytes,
@@ -144,6 +145,7 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
   recordPerfNoticeShown(id, now)
   track('perf_notice_shown', { notice_id: id })
   const copy = copyFor(notice)
+  let settled = false
   toast(copy.title, {
     id: perfNoticeToastId(id),
     description: copy.description,
@@ -154,6 +156,10 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
     action: copy.action && {
       ...copy.action,
       onClick: () => {
+        if (settled) {
+          return
+        }
+        settled = true
         track('perf_notice_outcome', { notice_id: id, outcome: 'accepted' })
         copy.action?.onClick()
       }
@@ -161,6 +167,10 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
     cancel: {
       label: translate('perfNotices.dontShowAgain', "Don't show again"),
       onClick: () => {
+        if (settled) {
+          return
+        }
+        settled = true
         track('perf_notice_outcome', { notice_id: id, outcome: 'dont_show_again' })
         const { settings, updateSettings } = useAppStore.getState()
         void updateSettings({ perfNoticesOff: withPerfNoticeOff(settings, id, true) })
@@ -168,6 +178,10 @@ export function showPerfNotice(notice: PerfNotice, now: number): void {
     },
     // Why: the close button is "not now": the notice stays quiet for its snooze window.
     onDismiss: () => {
+      if (settled) {
+        return
+      }
+      settled = true
       track('perf_notice_outcome', { notice_id: id, outcome: 'not_now' })
       snoozePerfNotice(id, Date.now())
     }

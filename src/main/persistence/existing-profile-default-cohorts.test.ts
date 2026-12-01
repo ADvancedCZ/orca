@@ -184,6 +184,30 @@ describe('existing-profile default cohorts', () => {
     const downgraded = createStore().getSettings()
     expect(downgraded.deleteOrcaChatsWithWorkspace).toBe(false)
     expect(downgraded.deleteAgentTranscriptsWithWorkspace).toBe(false)
+    await closeTestStores()
+
+    // Enabling per-workspace deletion leaves legacy keys off so downgrading never sweeps old history,
+    // and an explicit false written by a downgraded build clears per-workspace deletion on upgrade.
+    const perWorkspace = createStore()
+    perWorkspace.updateSettings({ deleteAgentTranscriptsOnWorkspaceDelete: true })
+    await perWorkspace.flushAsync()
+    const saved = readPersistedState().settings
+    expect(saved.deleteAgentTranscriptsOnWorkspaceDelete).toBe(true)
+    expect(saved.deleteAgentTranscriptsWithWorkspace).toBeUndefined()
+    expect(saved.deleteChatHistoryWithWorkspace).toBe(false)
+    await closeTestStores()
+
+    writeDataFile(
+      legacyProfile({
+        deleteOrcaChatsWithWorkspace: true,
+        deleteAgentTranscriptsOnWorkspaceDelete: true,
+        deleteAgentTranscriptsWithWorkspace: false,
+        deleteChatHistoryWithWorkspace: false
+      })
+    )
+    const afterDowngradeDisable = createStore().getSettings()
+    expect(afterDowngradeDisable.deleteAgentTranscriptsOnWorkspaceDelete).toBe(false)
+    expect(afterDowngradeDisable.deleteAgentTranscriptsWithWorkspace).toBe(false)
   })
 
   it('marks new chat messages only for existing profiles without a choice', async () => {

@@ -4,6 +4,10 @@ import type {
   WorkspaceCleanupRunTrigger
 } from '../../../../shared/workspace-cleanup/workspace-cleanup-run'
 import { deleteChatHistoryOfDeletedWorkspaces } from './deleted-workspace-chat-history'
+import {
+  startDeletedWorkspaceTranscriptCleanup,
+  stopDeletedWorkspaceTranscriptCleanup
+} from './deleted-workspace-agent-transcripts'
 import { reportDeletedChatsSweep } from '../../../telemetry/deleted-chats-telemetry'
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 
@@ -38,7 +42,15 @@ export class ChatHistorySweepSchedule {
     private readonly signal: AbortSignal,
     private readonly subscribeCopied: SubscribeCopied = subscribeHostCopied
   ) {
-    signal.addEventListener('abort', () => this.leaveSkipped([]), { once: true })
+    signal.addEventListener(
+      'abort',
+      () => {
+        this.leaveSkipped([])
+        stopDeletedWorkspaceTranscriptCleanup(this.store)
+      },
+      { once: true }
+    )
+    startDeletedWorkspaceTranscriptCleanup(this.store)
   }
 
   /** Which background-swept parts are on: agent transcripts are deleted with their workspace, not on a background sweep. */

@@ -31,14 +31,19 @@ it('keeps the parts a whole-settings write names, and follows an older client’
   expect(chatHistoryDeletionUpdates(orcaOnly, {})).toEqual({})
 })
 
-it('never re-enables transcript deletion across downgrade -> enable -> disable -> upgrade round trips', () => {
-  // New build turns transcript deletion on (both parts true, legacy mirror true).
+it('keeps legacy keys off when enabling per-workspace deletion and never re-enables across downgrade round trips', () => {
+  // New build turns per-workspace transcript deletion on: legacy switch is omitted so downgrades never sweep old history.
   const enabledOnNew = chatHistoryDeletionUpdates(orcaOnly, {
-    deleteAgentTranscriptsWithWorkspace: true
+    deleteAgentTranscriptsOnWorkspaceDelete: true
   })
-  expect(enabledOnNew).toEqual(both)
+  expect(enabledOnNew).toEqual({
+    deleteOrcaChatsWithWorkspace: true,
+    deleteAgentTranscriptsOnWorkspaceDelete: true,
+    deleteAgentTranscriptsWithWorkspace: undefined,
+    deleteChatHistoryWithWorkspace: false
+  })
 
-  // Downgraded build toggles the combined switch on, then off (leaving only the combined write).
+  // Downgraded build toggles the combined switch on, then off (leaving explicit false).
   const reEnabledOnOld = chatHistoryDeletionUpdates(enabledOnNew, {
     deleteChatHistoryWithWorkspace: true
   })
@@ -48,6 +53,7 @@ it('never re-enables transcript deletion across downgrade -> enable -> disable -
   expect(disabledOnOld).toEqual({
     deleteOrcaChatsWithWorkspace: false,
     deleteAgentTranscriptsWithWorkspace: false,
+    deleteAgentTranscriptsOnWorkspaceDelete: false,
     deleteChatHistoryWithWorkspace: false
   })
 
@@ -55,6 +61,7 @@ it('never re-enables transcript deletion across downgrade -> enable -> disable -
   expect(chatHistoryDeletionUpdates(disabledOnOld, disabledOnOld)).toEqual({
     deleteOrcaChatsWithWorkspace: false,
     deleteAgentTranscriptsWithWorkspace: false,
+    deleteAgentTranscriptsOnWorkspaceDelete: false,
     deleteChatHistoryWithWorkspace: false
   })
 })

@@ -1282,6 +1282,7 @@
     "components.settings.agents.deleteHistoryWithWorkspace.backfillDescription",
     "components.settings.agents.deleteHistoryWithWorkspace.backfillDescriptionWithSize",
     "components.settings.agents.deleteHistoryWithWorkspace.backfillDescriptionWithSizeAtLeast",
+    "components.settings.agents.deleteHistoryWithWorkspace.backfillFailed",
     "components.settings.agents.deleteHistoryWithWorkspace.backfillTitle",
     "components.settings.agents.deleteHistoryWithWorkspace.cancel",
     "components.settings.agents.deleteHistoryWithWorkspace.chat",

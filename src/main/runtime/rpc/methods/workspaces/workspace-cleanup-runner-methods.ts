@@ -73,8 +73,12 @@ export const WORKSPACE_CLEANUP_RUNNER_METHODS = [
     name: 'workspaceCleanup.backfillAgentTranscripts',
     permission: 'workspace',
     params: null,
-    handler: async (_params, { runtime }) =>
-      (await ensureWorkspaceCleanupRunner(runtime)).backfillAgentTranscripts()
+    handler: async (_params, { runtime }) => {
+      const runner = await ensureWorkspaceCleanupRunner(runtime)
+      // Run in the background on the host so large remote histories never hit the 15 s RPC timeout.
+      void runner.backfillAgentTranscripts()
+      return { started: true }
+    }
   }),
   defineMethod({
     name: 'workspaceCleanup.report',
