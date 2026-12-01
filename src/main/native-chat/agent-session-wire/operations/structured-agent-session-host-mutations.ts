@@ -14,6 +14,7 @@ import type {
   AgentSessionSendResult
 } from '../../../../shared/agent-session/agent-session-wire'
 import type { AgentJournalMessageItem } from '../../../../shared/agent-session/journal/agent-session-journal-types'
+import type { AgentSessionJournal } from '../../agent-session-journal/journal-store'
 import { sendTellingAdmitted } from './structured-agent-session-message-admitted'
 import type {
   AgentSessionThreadGoalChange,
@@ -76,7 +77,7 @@ export function sendStructuredAgentSessionTurn(
     userSend?: true
     /** Host-origin personal text, including launch prompts; other agents carry from instead. */
     personsMessage?: true
-    beforeRun?: () => void | Promise<void>
+    beforeRun?: (journal: AgentSessionJournal) => void | Promise<void>
   } & Parameters<typeof sendTellingAdmitted>[2] &
     Pick<StructuredSendAdmissionParams, 'expectedContinuationLaunch'>,
   arrival?: Parameters<typeof sendPreparation>[2]
@@ -95,7 +96,7 @@ export function sendStructuredAgentSessionTurn(
           if (blocked) {
             return blocked
           }
-          await params.beforeRun?.()
+          await params.beforeRun?.(ctx.journal)
           if (params.userSend && !params.body.command) {
             rememberNativeChatPrompt(
               ctx.journal,

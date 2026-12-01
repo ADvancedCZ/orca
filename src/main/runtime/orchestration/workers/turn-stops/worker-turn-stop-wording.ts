@@ -21,6 +21,22 @@ export const WORKER_STOP_SUBJECTS: Record<WorkerTurnStopReason, string> = {
   'background-wait': 'Worker is still waiting on its background task'
 }
 
+export function describeStopSubject(stop: WorkerTurnStop): string {
+  return stop.approval
+    ? 'Worker is waiting for permission'
+    : stop.requestError?.usageLimit?.stalledSince !== undefined
+      ? 'Worker is still on its usage limit'
+      : stop.requestError?.kind === 'usageLimitReached'
+        ? 'Worker hit its usage limit'
+        : stop.requestError?.autoContinued
+          ? 'Worker hit an error and Orca continued it once'
+          : stop.startEvidence?.mailNotice
+            ? "Worker's mailbox notice may not have been submitted"
+            : stop.startEvidence?.continuePrompt
+              ? "Worker's continue prompt may not have been submitted"
+              : WORKER_STOP_SUBJECTS[stop.reason]
+}
+
 /** The worker went away, or its start ended without it: never deliberate. */
 export function isWorkerGone(
   reason: WorkerTurnStopReason
@@ -120,9 +136,13 @@ export function describeStop(stop: WorkerTurnStop, context: StopContext): string
       ...(chat ? ['The task is still assigned to this chat, which keeps its history.'] : []),
       ...(kind === 'usageLimitReached'
         ? describeUsageLimitNextStep(stop.requestError.usageLimit, context)
-        : chat
-          ? []
-          : describeNextStep(stop, context)),
+        : stop.requestError.autoContinued
+          ? [
+              'Orca continued this worker once automatically. Wait for it to report; if it stops again, Orca will escalate it.'
+            ]
+          : chat
+            ? []
+            : describeNextStep(stop, context)),
       ...(chat ? [] : [`Full output: orchestration worker-read --dispatch ${context.dispatchId}`])
     ].join('\n')
   }
