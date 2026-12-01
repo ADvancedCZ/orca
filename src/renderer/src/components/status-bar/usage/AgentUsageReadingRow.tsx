@@ -9,6 +9,8 @@ import type { RateLimitState } from '../../../../../shared/agent-usage/rate-limi
 import type { StatusBarUsageMode } from '../../../../../shared/status-bar/status-bar-usage-mode'
 import { AntigravityUsageNoticeRow } from './AntigravityUsageNoticeRow'
 import { formatUsagePercentageLabel } from './usage-percentage-label'
+import { DetailMetric } from './UsageRosterMetrics'
+import { validResetAt } from './usage-reset-caption'
 
 const TIMESTAMP: Intl.DateTimeFormatOptions = { dateStyle: 'short', timeStyle: 'short' }
 const QUANTITY: Intl.NumberFormatOptions = { maximumSignificantDigits: 8 }
@@ -23,7 +25,7 @@ export function AgentUsageReadingRow({
 }: {
   agent: TuiAgent
   antigravity: RateLimitState['antigravityUsage']
-  devin: RateLimitState['devinUsage']
+  devin: RateLimitState['devinQuota']
   ownerUnreachable: boolean
   mode: StatusBarUsageMode
   display: UsagePercentageDisplay
@@ -33,7 +35,7 @@ export function AgentUsageReadingRow({
   const dates = uiDateTimeFormat(TIMESTAMP, locale)
   const quantities = uiNumberFormat(QUANTITY, locale)
   const name = getAgentLabel(agent)
-  let summary: string
+  let summary: string | undefined
   let details: React.ReactNode
   if (ownerUnreachable) {
     summary = t('auto.components.status.bar.UsageRosterPanel.usageUnavailable', 'Usage unavailable')
@@ -76,36 +78,55 @@ export function AgentUsageReadingRow({
       )
     })
   } else if (agent === 'devin') {
-    if (devin) {
-      const costs: string[] = []
-      if (devin.credits !== null) {
-        costs.push(
-          t('auto.components.status.bar.UsageRosterPanel.devinCredits', '{{amount}} credits', {
-            amount: quantities.format(devin.credits)
-          })
-        )
+    const windows = [
+      {
+        label: t('auto.components.status.bar.UsageRosterPanel.dailyLimit', 'Daily limit'),
+        window: devin?.daily
+      },
+      {
+        label: t('auto.components.status.bar.UsageRosterPanel.weeklyLimit', 'Weekly limit'),
+        window: devin?.weekly
       }
-      if (devin.acus !== null) {
-        costs.push(
-          t('auto.components.status.bar.UsageRosterPanel.devinAcus', '{{amount}} ACUs', {
-            amount: quantities.format(devin.acus)
-          })
-        )
+    ].flatMap(({ label, window }) =>
+      window &&
+      Number.isFinite(window.usedPercent) &&
+      window.usedPercent >= 0 &&
+      window.usedPercent <= 100
+        ? [{ label, window }]
+        : []
+    )
+    if (devin && windows.length > 0) {
+      const updatedAt = validResetAt(devin.updatedAt)
+      if (updatedAt !== null) {
+        summary = t('auto.components.status.bar.tooltip.updatedAgo', 'Updated {{time}}', {
+          time: dates.format(updatedAt)
+        })
       }
-      summary = costs.join(' · ')
-      details = t(
-        'auto.components.status.bar.UsageRosterPanel.devinSessions',
-        'Metered sessions on this host: {{sessions}} · Updated {{time}}',
-        {
-          sessions: quantities.format(devin.sessionCount),
-          time: dates.format(devin.updatedAt)
-        }
-      )
+      details = windows.map((section) => {
+        const reset = validResetAt(section.window.resetsAt)
+        const resetLabel =
+          reset === null
+            ? section.window.resetDescription
+            : t('auto.components.status.bar.UsageRosterPanel.resetDate', 'Reset {{time}}', {
+                time: dates.format(reset)
+              })
+        return (
+          <div key={section.label} className="flex flex-wrap items-center gap-x-3">
+            <DetailMetric
+              section={section}
+              label={section.label}
+              display={display}
+              title={formatUsagePercentageLabel(section.window.usedPercent, display, t)}
+            />
+            {resetLabel ? <span>{resetLabel}</span> : null}
+          </div>
+        )
+      })
     } else {
       summary = t('auto.components.status.bar.UsageRosterPanel.noUsageData', 'No usage data')
       details = t(
         'auto.components.status.bar.UsageRosterPanel.devinEmpty',
-        'No session usage reading from this host. Open /usage in Devin to view account usage.'
+        'Open /usage in a Devin terminal in Orca to show your account quota here.'
       )
     }
   } else {
@@ -122,7 +143,7 @@ export function AgentUsageReadingRow({
           <AgentIcon agent={agent} size={13} />
         </span>
         <span className="font-medium">{name}</span>
-        <span className="min-w-0 text-2xs text-muted-foreground">{summary}</span>
+        {summary && <span className="min-w-0 text-2xs text-muted-foreground">{summary}</span>}
       </div>
       {details && (
         <div className="mt-1 space-y-1 pl-[30px] text-2xs text-muted-foreground">{details}</div>

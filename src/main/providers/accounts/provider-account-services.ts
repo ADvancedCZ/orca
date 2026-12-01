@@ -19,6 +19,7 @@ import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rat
 import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
+import { clearQuotaOnDevinAccountChange } from '../../devin/devin-quota-account'
 
 export type ProviderAccountServices = {
   rateLimits: RateLimitService
@@ -39,6 +40,7 @@ export function createProviderAccountServices(
   const agentView = getClaudeAgentViewService()
   void agentView.reconcile(store.getSettings())
   const rateLimits = new RateLimitService()
+  clearQuotaOnDevinAccountChange(() => rateLimits.setDevinQuota(null))
   rateLimits.setDisabledTuiAgents(store.getSettings().disabledTuiAgents)
   const codexRuntimeHome = new CodexRuntimeHomeService(store)
   const codexAccounts = new CodexAccountService(

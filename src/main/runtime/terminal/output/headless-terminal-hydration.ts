@@ -229,7 +229,8 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
     ptyId: string,
     data: string,
     outputSequence: number,
-    forwardQueryReplies = false
+    forwardQueryReplies = false,
+    liveObservedAt?: number
   ): void {
     const state = this.getOrCreateHeadlessTerminal(ptyId)
     const outputObservedAt = Date.now()
@@ -267,6 +268,30 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
           this.settleLostAgentSession(ptyId)
         }
         if (!pty.connectionId) {
+          const launch = pty.devinQuotaLaunch
+          if (
+            liveObservedAt !== undefined &&
+            launch &&
+            pty.incarnationId === launch.incarnationId
+          ) {
+            launch.observe(
+              state.emulator,
+              chunk,
+              liveObservedAt,
+              async () => (await this.ptyController?.confirmForegroundProcess?.(ptyId)) ?? null,
+              (reading) => {
+                if (
+                  this.ptysById.get(ptyId) === pty &&
+                  pty.connected &&
+                  pty.incarnationId === launch.incarnationId &&
+                  pty.devinQuotaLaunch === launch &&
+                  this.headlessTerminals.get(ptyId) === state
+                ) {
+                  this.accounts.usageRateLimits()?.setDevinQuota(reading)
+                }
+              }
+            )
+          }
           this.trustDialogStatus.observe(ptyId, state.emulator, chunk)
           const payload =
             observeCodexCapacityTerminalStatus(

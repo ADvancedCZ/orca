@@ -139,7 +139,7 @@ export function UsageRosterPanel({
   otherAgents,
   agentLabels,
   antigravityUsage,
-  devinUsage,
+  devinQuota,
   ownerUnreachable = false,
   hasOwnerRoster = false,
   renderRow
@@ -159,7 +159,7 @@ export function UsageRosterPanel({
   otherAgents?: readonly TuiAgent[]
   agentLabels?: ReadonlyMap<ProviderId, TuiAgent>
   antigravityUsage?: RateLimitState['antigravityUsage']
-  devinUsage?: RateLimitState['devinUsage']
+  devinQuota?: RateLimitState['devinQuota']
   ownerUnreachable?: boolean
   hasOwnerRoster?: boolean
   // Return null to use the default row instead of a host-supplied detail/account wrapper.
@@ -287,7 +287,7 @@ export function UsageRosterPanel({
           key={agent}
           agent={agent}
           antigravity={antigravityUsage}
-          devin={devinUsage}
+          devin={devinQuota}
           ownerUnreachable={ownerUnreachable}
           mode={statusBarUsageMode}
           display={display}

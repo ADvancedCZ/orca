@@ -3,7 +3,6 @@ import type {
   ForeignSqliteReaderResponse
 } from './foreign-sqlite-reader-protocol'
 import { readCursorProfile } from './readers/cursor-profile'
-import { readDevinSessionUsage } from './readers/devin-session-usage'
 import { readOpenCodeBinderSessions } from './readers/opencode-binder-sessions'
 import { readOpenCodePromptFailure } from './readers/opencode-prompt-failure'
 import { readOpenCodeGoStoredCredential } from './readers/opencode-go-credential'
@@ -16,8 +15,6 @@ export function handleForeignSqliteReaderRequest(
   const { id, kind } = request
   try {
     switch (kind) {
-      case 'devinSessionUsage':
-        return { id, ok: true, value: readDevinSessionUsage(request.dbPath) }
       case 'cursorProfile':
         return { id, ok: true, value: readCursorProfile(request.dbPath) }
       case 'openCodeBinderSessions':

@@ -1,6 +1,21 @@
 import { OrcaRuntimeWithRegisterPty } from '../lifecycle/pty-registration'
+import { DevinQuotaTerminal } from '../output/devin-quota-terminal'
 
 export abstract class OrcaRuntimeWithPreparePtyExecutionContext extends OrcaRuntimeWithRegisterPty {
+  noteDevinQuotaLaunch(ptyId: string, incarnationId: string, account: string | null): void {
+    const pty = this.ptysById.get(ptyId)
+    if (pty?.incarnationId === incarnationId && !pty.connectionId && !pty.isWsl) {
+      pty.devinQuotaLaunch = new DevinQuotaTerminal(incarnationId, account)
+    }
+  }
+
+  noteDevinQuotaInput(ptyId: string, data: string): void {
+    const pty = this.ptysById.get(ptyId)
+    if (pty?.devinQuotaLaunch && pty.incarnationId === pty.devinQuotaLaunch.incarnationId) {
+      pty.devinQuotaLaunch.input(data)
+    }
+  }
+
   protected abstract disposeHeadlessTerminal(ptyId: string): void
 
   protected abstract replaceHeadlessTerminalAfterExecutionContextChange(ptyId: string): void

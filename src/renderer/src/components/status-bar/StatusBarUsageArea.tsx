@@ -185,7 +185,7 @@ export function StatusBarUsageArea({
                   agentLabels={roster.agentLabels}
                   otherAgents={roster.otherAgents}
                   antigravityUsage={ownerUsage.rateLimits.antigravityUsage}
-                  devinUsage={ownerUsage.rateLimits.devinUsage}
+                  devinQuota={ownerUsage.rateLimits.devinQuota}
                   ownerUnreachable={ownerUsage.remoteUnreachable}
                   hasOwnerRoster={roster.hasOwnerRoster}
                   display={usagePercentageDisplay}

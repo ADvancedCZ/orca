@@ -25,7 +25,10 @@ import {
   normalizeClaudeAccountSelectionTarget
 } from '../../claude-accounts/selection/runtime-selection'
 import type { InactiveClaudeAccount } from '../providers/claude/claude-managed-account-usage'
-import type { RateLimitState } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
+import type {
+  DevinQuotaReading,
+  RateLimitState
+} from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import type { NetworkProxySettings } from '../../../shared/network/network-proxy'
 
@@ -40,6 +43,22 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
   private lastOwnerReturnAt = Number.NEGATIVE_INFINITY
   private disabledTuiAgents: RateLimitState['disabledTuiAgents']
   private antigravityUsage: AntigravityUsageReading | null = null
+  private devinQuota: DevinQuotaReading | null = null
+
+  setDevinQuota(reading: DevinQuotaReading | null): void {
+    if (reading === this.devinQuota) {
+      return
+    }
+    if (
+      reading &&
+      (this.disabledTuiAgents?.includes('devin') ||
+        reading.updatedAt < (this.devinQuota?.updatedAt ?? 0))
+    ) {
+      return
+    }
+    this.devinQuota = reading
+    this.pushToRenderer()
+  }
 
   setAntigravityUsage(reading: AntigravityUsageReading | null): void {
     const previous = this.antigravityUsage
@@ -69,6 +88,9 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     this.disabledTuiAgents = agents
     if (agents.includes('antigravity')) {
       this.antigravityUsage = null
+    }
+    if (agents.includes('devin')) {
+      this.devinQuota = null
     }
     this.pushToRenderer()
   }
@@ -236,27 +258,14 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
   }
 
   async getState(): Promise<RateLimitState> {
-    const [
-      minimaxCookieConfigured,
-      minimaxApiKeyConfigured,
-      zcodePlanApiKeyConfigured,
-      devinUsage
-    ] = await Promise.all([
-      hasMiniMaxSessionCookie(),
-      hasMiniMaxApiKey(),
-      hasZcodePlanApiKey(),
-      this.disabledTuiAgents && !this.disabledTuiAgents.includes('devin')
-        ? import('../providers/devin/devin-usage-fetcher').then(({ fetchDevinUsage }) =>
-            fetchDevinUsage()
-          )
-        : null
-    ])
+    const [minimaxCookieConfigured, minimaxApiKeyConfigured, zcodePlanApiKeyConfigured] =
+      await Promise.all([hasMiniMaxSessionCookie(), hasMiniMaxApiKey(), hasZcodePlanApiKey()])
     this.pruneInactiveClaudeState()
     this.pruneInactiveCodexState()
     return {
       ...this.state,
       disabledTuiAgents: this.disabledTuiAgents,
-      devinUsage: this.disabledTuiAgents?.includes('devin') ? null : devinUsage,
+      devinQuota: currentDevinQuota(this.devinQuota),
       antigravityUsage:
         this.antigravityUsage && matchesAntigravityLogin(this.antigravityUsage)
           ? this.antigravityUsage
@@ -281,4 +290,16 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
       antigravityAccounts: []
     }
   }
+}
+
+function currentDevinQuota(reading: DevinQuotaReading | null): DevinQuotaReading | null {
+  if (!reading) {
+    return null
+  }
+  const now = Date.now()
+  const current = (window: DevinQuotaReading['daily']) =>
+    window?.resetsAt != null && window.resetsAt <= now ? null : window
+  const daily = current(reading.daily)
+  const weekly = current(reading.weekly)
+  return daily || weekly ? { ...reading, daily, weekly } : null
 }

@@ -85,8 +85,10 @@ function Harness({
                   }
                 : null
             }
-            devinUsage={
-              measured ? { sessionCount: 14, credits: 32.75, acus: 0.5, updatedAt: NOW } : null
+            devinQuota={
+              measured
+                ? { daily: null, weekly: win(42, 10_080, 2 * 24 * 60 * MIN), updatedAt: NOW }
+                : null
             }
             display="used"
             statusBarUsageMode={mode}

@@ -52,6 +52,10 @@ import { destroyPtyProcess, createPtyPhysicalExit } from './local-pty-terminatio
 import { writeStartupCommandWhenShellReady } from './local-pty-shell-ready-startup-command'
 import type { PtySpawnOptions } from '../pty/provider-contract'
 import type { PtySpawnResult } from '../pty/spawn-result'
+import {
+  devinQuotaLaunchAccount,
+  localDevinQuotaAccounts
+} from '../../devin/devin-quota-launch-account'
 
 export function activateLocalPtySession(args: {
   id: string
@@ -246,7 +250,7 @@ export function activateLocalPtySession(args: {
   // Memory collection needs a proven positive OS PID; node-pty can briefly publish zero during spawn.
   const rawPid = proc.pid
   const pid = typeof rawPid === 'number' && Number.isFinite(rawPid) && rawPid > 0 ? rawPid : null
-  return {
+  const result: PtySpawnResult = {
     id,
     incarnationId,
     pid,
@@ -254,4 +258,8 @@ export function activateLocalPtySession(args: {
     ...(exitedBeforeSpawnReply ? { exitedBeforeSpawnReply: true, exitCause } : {}),
     ...(spawnedWslDistro !== undefined ? { wslDistro: spawnedWslDistro } : {})
   }
+  if (spawn.launchAgent === 'devin' || plan.startupAgentRecognition?.agent === 'devin') {
+    localDevinQuotaAccounts.set(result, devinQuotaLaunchAccount(env, spawn.envToDelete))
+  }
+  return result
 }

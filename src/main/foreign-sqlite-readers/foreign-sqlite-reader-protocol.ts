@@ -29,7 +29,6 @@ type OpenCodeGoCredentialRequest = {
 
 export type ForeignSqliteReaderRequest =
   | CursorProfileRequest
-  | { id: number; kind: 'devinSessionUsage'; dbPath: string }
   | OpenCodeBinderSessionsRequest
   | OpenCodePromptFailureRequest
   | OpenCodeGoCredentialRequest

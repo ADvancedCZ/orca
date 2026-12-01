@@ -1,6 +1,4 @@
 import type { WorkerThreadFactory } from '../worker-threads/worker-thread-transport'
-import type { DevinUsageReading } from '../../shared/agent-usage/rate-limits/devin-usage'
-import { parseDevinUsageReading } from './devin-usage-result'
 import { WorkerThreadRequestQueue } from '../worker-threads/worker-thread-request-queue'
 import {
   cursorProfileReadFailure,
@@ -35,7 +33,6 @@ import {
 const READ_TIMEOUT_MS: Record<ForeignSqliteReaderKind, number> = {
   // Allow margin beyond observed 4–6s WAL-index rebuilds.
   cursorProfile: 10_000,
-  devinSessionUsage: 3_000,
   openCodeBinderSessions: 60_000,
   openCodePromptFailure: 2_000,
   // Same WAL-rebuild margin as Cursor; the usage poll waits on this read.
@@ -44,7 +41,6 @@ const READ_TIMEOUT_MS: Record<ForeignSqliteReaderKind, number> = {
 // Keep workers alive across nearby reads without pinning an idle isolate permanently.
 const DEFAULT_IDLE_TEARDOWN_MS: Record<ForeignSqliteReaderKind, number> = {
   cursorProfile: 30_000,
-  devinSessionUsage: 30_000,
   // Unchanged binder polls skip the worker via file stats, so 30s covers active bursts.
   openCodeBinderSessions: 30_000,
   openCodePromptFailure: 30_000,
@@ -149,7 +145,6 @@ export class ForeignSqliteReaderLane<T> {
 }
 
 export class ForeignSqliteReaderClient {
-  private readonly devinSessionUsage: ForeignSqliteReaderLane<DevinUsageReading | undefined>
   private readonly cursorProfile: ForeignSqliteReaderLane<CursorDesktopProfileReadResult>
   private readonly openCodeBinderSessions: ForeignSqliteReaderLane<BinderSessionRow[]>
   private readonly openCodePromptFailure: ForeignSqliteReaderLane<OpenCodePromptFailureResult>
@@ -172,12 +167,6 @@ export class ForeignSqliteReaderClient {
       parseCursorProfileReadResult,
       cursorProfileReadFailure,
       settings('cursorProfile')
-    )
-    this.devinSessionUsage = new ForeignSqliteReaderLane(
-      'devinSessionUsage',
-      parseDevinUsageReading,
-      () => undefined,
-      settings('devinSessionUsage')
     )
     this.openCodeBinderSessions = new ForeignSqliteReaderLane(
       'openCodeBinderSessions',
@@ -204,10 +193,6 @@ export class ForeignSqliteReaderClient {
     return this.cursorProfile.read(dbPath, (id) => ({ id, kind: 'cursorProfile', dbPath }))
   }
 
-  readDevinSessionUsage(dbPath: string): Promise<DevinUsageReading | undefined> {
-    return this.devinSessionUsage.read(dbPath, (id) => ({ id, kind: 'devinSessionUsage', dbPath }))
-  }
-
   /** Return oldest-first sessions after cursor, or [] if the worker cannot answer. */
   readOpenCodeBinderSessions(
     dbPath: string,
@@ -232,7 +217,6 @@ export class ForeignSqliteReaderClient {
 
   dispose(): void {
     this.cursorProfile.dispose()
-    this.devinSessionUsage.dispose()
     this.openCodeBinderSessions.dispose()
     this.openCodePromptFailure.dispose()
     this.openCodeGoCredential.dispose()

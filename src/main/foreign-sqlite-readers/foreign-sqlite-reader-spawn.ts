@@ -1,5 +1,4 @@
 import { stat } from 'node:fs/promises'
-import type { DevinUsageReading } from '../../shared/agent-usage/rate-limits/devin-usage'
 import { spawnWorkerThread } from '../worker-threads/worker-thread-spawn'
 import { currentWorkerEntryLayout } from '../worker-threads/worker-thread-entry-path'
 import type { CursorDesktopProfileReadResult } from './cursor-profile-result'
@@ -129,14 +128,6 @@ export async function readOpenCodeGoCredential(
 ): Promise<OpenCodeGoStoredCredentialRead> {
   const client = await getSharedClient()
   return client.readOpenCodeGoCredential(dbPath)
-}
-
-export async function readDevinSessionUsage(dbPath: string): Promise<DevinUsageReading | null> {
-  if ((await statStamp(dbPath)) === 'missing') {
-    return null
-  }
-  const client = await getSharedClient()
-  return (await client.readDevinSessionUsage(dbPath)) ?? null
 }
 
 export async function readOpenCodePromptFailure(

@@ -75,7 +75,7 @@ export function enabledAgentUsageRoster(
   )
   const otherAgents = enabled?.filter((agent) => !meteredAgents.has(agent)) ?? []
   const hasObservedReading = (agent: TuiAgent) =>
-    (agent === 'devin' && !!rateLimits.devinUsage) ||
+    (agent === 'devin' && !!rateLimits.devinQuota) ||
     (agent === 'antigravity' && !!rateLimits.antigravityUsage)
   otherAgents.sort((a, b) => Number(hasObservedReading(b)) - Number(hasObservedReading(a)))
   return {
