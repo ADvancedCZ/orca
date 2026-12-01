@@ -124,6 +124,14 @@ export function UsageLimitFixtureProviders({
       offeredTurnItemId: null,
       continueNow: () => {},
       usageLimitTurnItemId: stopped ? 'cut-turn' : null,
+      usageLimitCut: stopped
+        ? {
+            turnItemId: 'cut-turn',
+            ...(state.resetIn === undefined
+              ? {}
+              : { resetsAt: now + state.resetIn * MINUTE + OFFSET })
+          }
+        : null,
       usageLimitAutoContinue: autoState({ ...state, auto }, now, () => setAuto('cancelled')),
       ...(state.limitedAccount
         ? {

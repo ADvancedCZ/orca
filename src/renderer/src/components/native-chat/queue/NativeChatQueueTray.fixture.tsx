@@ -58,6 +58,7 @@ const MAIL: NativeChatMessage[] = [
     role: 'user',
     source: 'transcript',
     queuedMessageId: 'fixture-waiting-mail',
+    queued: true,
     blocks: [{ type: 'text', text: 'Docs draft is ready for a second pass.' }],
     timestamp: today,
     from: {
@@ -144,6 +145,7 @@ const SCENES: Record<string, Scene> = {
   limitOff1: { limit: 'off', queued: 1 },
   limitOff3: { limit: 'off', queued: 3 },
   limitBack2: { limit: 'back', queued: 2 },
+  limitBackMail: { limit: 'back', queued: 0, mail: true },
   stopped3: { pause: 'stopped', queued: 3 },
   failed1: { pause: 'failed', queued: 1 },
   stoppedMail: { pause: 'stopped', queued: 0, mail: true },
@@ -160,6 +162,8 @@ export const limitOff1_320 = scene(320, SCENES.limitOff1)
 export const limitOff1_1280 = scene(1280, SCENES.limitOff1)
 export const limitOff3_320 = scene(320, SCENES.limitOff3)
 export const limitOff3_1280 = scene(1280, SCENES.limitOff3)
+export const limitBackMail320 = scene(320, SCENES.limitBackMail)
+export const limitBackMail1280 = scene(1280, SCENES.limitBackMail)
 export const limitBack2_320 = scene(320, SCENES.limitBack2)
 export const limitBack2_1280 = scene(1280, SCENES.limitBack2)
 export const stopped3_320 = scene(320, SCENES.stopped3)
