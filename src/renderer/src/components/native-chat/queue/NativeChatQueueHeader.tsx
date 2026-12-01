@@ -87,6 +87,7 @@ export function NativeChatQueueHeader({
   const t = useTranslate()
   const words = trayWords(tray, count, expanded, t)
   const held = tray.kind !== 'queued'
+  const clearLabel = t('components.native-chat.queuedMessages.clear', 'Clear')
   return (
     // Same insets as the usage-limit card below, so the icon column and edges line up.
     <div data-native-chat-dock-pinned className="flex h-8 items-center gap-1 pr-2.5 pl-2">
@@ -130,11 +131,15 @@ export function NativeChatQueueHeader({
           size="xs"
           disabled={!clearCapable || queuePending !== null}
           onClick={onClear}
+          title={clearLabel}
         >
           <NativeChatPendingIcon pending={queuePending === 'clear'} className="size-3">
             <Trash2 className="size-3" />
           </NativeChatPendingIcon>
-          {t('components.native-chat.queuedMessages.clear', 'Clear')}
+          {/* Beside Resume in a narrow chat, Clear keeps only its icon so the pause's reason fits. */}
+          <span className={tray.kind === 'paused' ? '@max-[22rem]:sr-only' : undefined}>
+            {clearLabel}
+          </span>
         </Button>
       ) : null}
       {tray.kind === 'paused' ? (
