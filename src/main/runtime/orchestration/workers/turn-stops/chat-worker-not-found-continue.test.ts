@@ -600,13 +600,21 @@ describe('supervised Antigravity NOT_FOUND (code 404) one-shot auto-continue', (
     await escalateChatWorkerError(second.failure, h.deps)
     expect(await h.hostContinuations()).toHaveLength(0)
 
-    // Once DB recovers, a second 404 escalates normally (no loop) and retrying turn-1 only writes its missing notice.
+    // Once DB recovers, a second 404 escalates with the already-continued-once fact and sends no second continue.
     failInsert = false
     await escalateChatWorkerError(second.failure, h.deps)
     expect(await h.hostContinuations()).toHaveLength(0)
     const mail = h.coordinatorMail()
     expect(mail).toHaveLength(1)
     expect(mail[0]!.type).toBe('escalation')
+    expect(mail[0]!.body).toContain(
+      'Orca already continued this worker once automatically on this dispatch and will not continue it again.'
+    )
+    expect(JSON.parse(mail[0]!.payload!)).toMatchObject({
+      dispatchId: h.dispatch!.id,
+      requestId: second.turnItemId,
+      autoContinueExhausted: true
+    })
   })
 
   it('withdraws auto-continue if unpaused coordinator mail is already queued ahead of it', async () => {
