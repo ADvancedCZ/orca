@@ -2,7 +2,7 @@ import { normalizeHostTurnRevision } from '../../../shared/agent-hook-listener/t
 import { readAgentProcessPresence } from '../../../shared/agent-status/process/agent-process-presence'
 import { trackEmptyPaneKeyHook } from './server-transport-rules'
 import { normalizeAgentStatusPayload } from '../../../shared/agent-status/contracts/agent-status-types'
-import { restoreShedStatusFields } from '../../../shared/agent-hook-listener/transport/agent-hook-relay'
+import { restoreShedStatusFields } from '../../../shared/agent-hook-listener/transport/agent-hook-shed-fields'
 import {
   MAX_PANE_KEY_LEN,
   warnOnHookEnvOrVersionMismatch
