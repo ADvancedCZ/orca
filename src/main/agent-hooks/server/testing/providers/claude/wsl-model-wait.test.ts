@@ -18,6 +18,118 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+const LEAD_SESSION = 'wsl-session-1'
+const FIRST_PROMPT = 'a0000000-1111-4111-8111-111111111111'
+const NEXT_PROMPT = 'a0000000-2222-4222-8222-222222222222'
+const RELAY = 'wsl:Ubuntu'
+
+function setupReconnect() {
+  const host = createHookListenerState()
+  const server = new AgentHookServer()
+  const waits: TerminalModelWait[] = []
+  const clearStall = vi.fn()
+  server.setTerminalPaneLifecycle({
+    ownsProcess: () => true,
+    isStopping: () => false,
+    isReversibleStop: () => false,
+    isPlaced: () => true,
+    modelWaitElapsed: async (_paneKey, wait) => {
+      if (waits.length === 0) {
+        wait.onCleared?.(clearStall)
+      }
+      waits.push(wait)
+      return true
+    }
+  })
+  const buildEnvelope = (
+    fields: Record<string, unknown>,
+    listener = host
+  ): ReturnType<typeof buildRelayHookEnvelope> => {
+    const event = normalizeHookPayload(
+      listener,
+      'claude',
+      buildBody({ session_id: LEAD_SESSION, prompt_id: FIRST_PROMPT, ...fields }),
+      'production'
+    )
+    if (!event) {
+      throw new Error(`Expected normalized Claude event for ${String(fields.hook_event_name)}`)
+    }
+    return buildRelayHookEnvelope(event, 'claude')
+  }
+  const live = (fields: Record<string, unknown>) => {
+    server.ingestRemote(buildEnvelope(fields), RELAY)
+  }
+  const replay = (envelope: ReturnType<typeof buildRelayHookEnvelope>) => {
+    server.beginRemoteRelaySession(RELAY)
+    server.ingestRemote({ ...envelope, isReplay: true }, RELAY)
+  }
+  return { buildEnvelope, clearStall, live, replay, waits }
+}
+
+const LONG_TOOL = {
+  tool_name: 'Bash',
+  tool_use_id: 'tool-long',
+  tool_input: { command: 'sleep 900' }
+}
+
+it('keeps the original wait clock while reconnect replay restores a running tool and its completion', async () => {
+  const { buildEnvelope, live, replay, waits } = setupReconnect()
+  live({ hook_event_name: 'UserPromptSubmit', prompt: 'Run a long command' })
+  live({ hook_event_name: 'PostToolBatch' })
+  const since = Date.now()
+  await vi.advanceTimersByTimeAsync(1000)
+  replay(buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL }))
+
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
+  expect(waits).toHaveLength(0)
+
+  replay(buildEnvelope({ hook_event_name: 'PostToolUse', ...LONG_TOOL }))
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
+  expect(waits).toHaveLength(1)
+  expect(waits[0]).toMatchObject({ since, toolMaybeOpen: false })
+})
+
+it('keeps a nested Claude replay out of the lead wait even while its tool set is empty', async () => {
+  const { buildEnvelope, clearStall, live, replay, waits } = setupReconnect()
+  live({ hook_event_name: 'UserPromptSubmit', prompt: 'Wait for my tool' })
+  const childStart = buildEnvelope(
+    { hook_event_name: 'PreToolUse', session_id: 'nested-session', ...LONG_TOOL },
+    createHookListenerState()
+  )
+  replay(childStart)
+
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
+  expect(waits).toHaveLength(1)
+  expect(waits[0].toolMaybeOpen).toBe(false)
+
+  replay(buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL }))
+  expect(waits[0].stillWaiting()).toBe(false)
+  expect(clearStall).toHaveBeenCalledTimes(0)
+
+  replay({ ...childStart, hookEventName: 'PostToolUse' })
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
+  expect(waits).toHaveLength(2)
+  expect(waits[1].toolMaybeOpen).toBe(true)
+  expect(clearStall).toHaveBeenCalledTimes(0)
+})
+
+it('does not reopen an ended turn or attach its tool replay to the next turn', async () => {
+  const { buildEnvelope, live, replay, waits } = setupReconnect()
+  live({ hook_event_name: 'UserPromptSubmit', prompt: 'Run a command' })
+  const oldTool = buildEnvelope({ hook_event_name: 'PreToolUse', ...LONG_TOOL })
+  live({ hook_event_name: 'Stop' })
+
+  replay(oldTool)
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
+  expect(waits).toHaveLength(0)
+
+  live({ hook_event_name: 'UserPromptSubmit', prompt_id: NEXT_PROMPT, prompt: 'Run a command' })
+  replay(oldTool)
+  await vi.advanceTimersByTimeAsync(TERMINAL_MODEL_WAIT_MS)
+  expect(waits).toHaveLength(1)
+  expect(waits[0].toolMaybeOpen).toBe(false)
+})
+
 it('routes WSL-relayed Claude hooks through server-model-wait and clears on Stop', async () => {
   const host = createHookListenerState()
   const server = new AgentHookServer()
