@@ -191,7 +191,7 @@ function clearPartlyFailed(width: number) {
       toast.error(
         translate(
           'components.native-chat.queuedMessages.clearPartlyFailed',
-          "Some queued messages couldn't be cleared."
+          "Couldn't clear all messages."
         )
       )
       await new Promise((resolve) => setTimeout(resolve, 600))

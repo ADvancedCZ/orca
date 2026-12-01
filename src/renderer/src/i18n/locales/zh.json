@@ -21174,7 +21174,7 @@
         "waitsForLimit": "等待额度恢复",
         "pausedStopped": "已停止",
         "pausedFailed": "失败",
-        "clearPartlyFailed": "部分排队消息未能清除。"
+        "clearPartlyFailed": "未能清除全部消息。"
       },
       "thought": "已思考",
       "thoughtForDuration": "思考了 {{duration}}",

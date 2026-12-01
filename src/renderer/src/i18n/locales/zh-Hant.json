@@ -22019,7 +22019,7 @@
         "waitsForLimit": "等待額度恢復",
         "pausedStopped": "已停止",
         "pausedFailed": "失敗",
-        "clearPartlyFailed": "部分已排隊的訊息未能清除。"
+        "clearPartlyFailed": "未能清除全部訊息。"
       },
       "thought": "已思考",
       "thoughtForDuration": "思考了 {{duration}}",

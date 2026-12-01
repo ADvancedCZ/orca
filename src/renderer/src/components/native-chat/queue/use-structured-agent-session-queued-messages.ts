@@ -304,7 +304,7 @@ export function useStructuredAgentSessionQueuedMessages(args: {
           outcome.notice ??
             translate(
               'components.native-chat.queuedMessages.clearPartlyFailed',
-              "Some queued messages couldn't be cleared."
+              "Couldn't clear all messages."
             )
         )
       }

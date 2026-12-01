@@ -22447,7 +22447,7 @@
         "waitsForLimit": "waits for limit",
         "pausedStopped": "stopped",
         "pausedFailed": "failed",
-        "clearPartlyFailed": "Some queued messages couldn't be cleared."
+        "clearPartlyFailed": "Couldn't clear all messages."
       },
       "thought": "Thought",
       "thoughtForDuration": "Thought for {{duration}}",
