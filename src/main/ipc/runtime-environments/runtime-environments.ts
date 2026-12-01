@@ -31,12 +31,19 @@ import { RUNTIME_ENVIRONMENT_HANDLER_CHANNELS } from './runtime-environment-hand
 import { registerLazyRuntimeEnvironmentHandlers } from './lazy-runtime-environment-handlers'
 import { reconcileOrphanedRuntimeSessions } from './catalog/runtime-environment-session-reconcile'
 import { readSavedRuntimeEnvironmentIds } from './catalog/runtime-environment-saved-ids'
-import { hasLoadedPairedRuntimeBrowserClientHosts } from '../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-state'
+import {
+  listPairedRuntimeBrowserClientHostEnvironmentIds,
+  retireLoadedPairedRuntimeBrowserClientHostEnvironment
+} from '../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-state'
 import {
   forgetPortForwardsOfRemovedEnvironments,
   registerRuntimeEnvironmentPortForwardHandlers
 } from './port-forwarding/runtime-environment-port-forward-handlers'
-import { createRemovedRuntimeEnvironmentTransportRetirement } from './catalog/runtime-environment-removed-transports'
+import {
+  createRemovedRuntimeEnvironmentReconciler,
+  type RemovedRuntimeEnvironmentReconciler
+} from './catalog/runtime-environment-removed-transports'
+import { runEveryCleanup } from './connections/run-every-cleanup'
 import { retireMobileDesktopRelayEnvironment } from './mobile-relay/runtime-environment-mobile-relay-hosts'
 import { watchRuntimeEnvironmentPreference } from './catalog/runtime-environment-preference'
 import { publishRuntimeEnvironmentCatalogChanged } from './catalog/runtime-environment-catalog-broadcast'
@@ -91,28 +98,43 @@ onRuntimeEnvironmentTransportGenerationRetired((environmentId) => {
   }
 })
 
+/** Every step starts before this returns, browser host retirement included, so a same-ID
+ *  replacement that resolves later queues behind it; one failed step skips no other. */
+function retireEnvironmentTransports(environmentId: string): Promise<void> {
+  return runEveryCleanup([
+    () => retireRemoteRuntimeTransports(environmentId),
+    () => closeSubscriptionsForEnvironment(environmentId),
+    () => retireMobileDesktopRelayEnvironment(environmentId),
+    () => resetDesktopBrowserBridgeEnvironment(environmentId),
+    () =>
+      retireLoadedPairedRuntimeBrowserClientHostEnvironment(
+        environmentId,
+        new Error('Runtime environment transport was invalidated')
+      )
+  ])
+}
+
+/** Servers anything on this desktop holds open: sockets, status owners, streams, browser routes. */
+function listHeldEnvironmentIds(): Set<string> {
+  const held = listRuntimeEnvironmentTransportIds()
+  // Pending setups are keyed by the renderer's selector, not yet a resolved id; their sockets count.
+  for (const subscription of remoteRuntimeSubscriptions.values()) {
+    held.add(subscription.environmentId)
+  }
+  for (const environmentId of listPairedRuntimeBrowserClientHostEnvironmentIds()) {
+    held.add(environmentId)
+  }
+  return held
+}
+
 /** Returns once the environment's client-hosted browser pages have been released. */
 export async function invalidateRuntimeEnvironmentTransport(environmentId: string): Promise<void> {
   // Same-ID re-pairing must retire every transport authenticated as the former peer.
-  retireRemoteRuntimeTransports(environmentId)
-  closeSubscriptionsForEnvironment(environmentId)
-  retireMobileDesktopRelayEnvironment(environmentId)
-  resetDesktopBrowserBridgeEnvironment(environmentId)
+  const retiring = retireEnvironmentTransports(environmentId)
   await reactivateRuntimeEnvironmentStatus(environmentId)
-  if (!hasLoadedPairedRuntimeBrowserClientHosts()) {
-    return
-  }
-  const { retirePairedRuntimeBrowserClientHostEnvironment } =
-    await import('../../browser/client-hosts/lifecycle/paired-runtime-browser-client-host-runtime')
-  return retirePairedRuntimeBrowserClientHostEnvironment(
-    environmentId,
-    new Error('Runtime environment transport was invalidated')
-  ).then(
-    () => undefined,
-    (error) => {
-      console.warn('[runtime-environments] browser client host retirement failed:', error)
-    }
-  )
+  await retiring.catch((error) => {
+    console.warn('[runtime-environments] transport invalidation failed:', error)
+  })
 }
 
 /** CLI update/rollback re-pairing needs a new status owner to publish the saved revision to renderers. */
@@ -129,16 +151,9 @@ async function reactivateRuntimeEnvironmentStatus(environmentId: string): Promis
   ;(await getRuntimeEnvironmentStatusOwner(userDataPath, environmentId)).activate()
 }
 
-// Settings' Remove invalidates its server itself; a CLI or script removal only rewrites the registry,
-// and the server's sockets would otherwise redial until restart (#20995).
-const retireTransportsOfRemovedEnvironments = createRemovedRuntimeEnvironmentTransportRetirement(
-  invalidateRuntimeEnvironmentTransport
-)
-
-/** One registry read proves which servers are gone; their transports, sessions and port forwards go with them. */
+/** One registry read proves which servers are gone; their sessions and port forwards go with them. */
 async function retireStateOfRemovedEnvironments(store: Store): Promise<void> {
   const known = await readSavedRuntimeEnvironmentIds(getUserDataPath())
-  retireTransportsOfRemovedEnvironments(known, listRuntimeEnvironmentTransportIds())
   try {
     reconcileOrphanedRuntimeSessions(store, known)
   } catch (error) {
@@ -149,13 +164,24 @@ async function retireStateOfRemovedEnvironments(store: Store): Promise<void> {
 
 const pendingSubscriptions = new Map<string, PendingRuntimeSubscription>()
 let stopPreferenceWatch: (() => void) | undefined
+let removedServers: RemovedRuntimeEnvironmentReconciler | undefined
 
 export async function registerRuntimeEnvironmentHandlers(
   store: Store,
   hostInitialization?: Promise<void>
 ): Promise<void> {
   stopPreferenceWatch?.()
+  removedServers?.stop()
+  // Settings' Remove invalidates its server itself; a CLI or script removal only rewrites the
+  // registry, and the server's sockets would otherwise redial until restart (#20995).
+  const reconciler = createRemovedRuntimeEnvironmentReconciler({
+    readSaved: () => readSavedRuntimeEnvironmentIds(getUserDataPath()),
+    listHeldIds: listHeldEnvironmentIds,
+    retire: retireEnvironmentTransports
+  })
+  removedServers = reconciler
   stopPreferenceWatch = watchRuntimeEnvironmentPreference(store, getUserDataPath(), async () => {
+    reconciler.request()
     // CLI and recipe removals skip the Settings path; drop their session partitions here too.
     await retireStateOfRemovedEnvironments(store)
     publishRuntimeEnvironmentCatalogChanged()
@@ -210,6 +236,7 @@ export async function registerRuntimeEnvironmentHandlers(
   })
   await hostInitialization
   await holdLaunchReconnectOptOuts(store.getSshTargets?.() ?? [])
+  reconciler.request()
   await retireStateOfRemovedEnvironments(store)
   await Promise.all(
     (await listEnvironments(getUserDataPath())).map(async (environment) => {

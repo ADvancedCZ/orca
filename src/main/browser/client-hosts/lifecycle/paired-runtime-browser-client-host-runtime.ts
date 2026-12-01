@@ -61,8 +61,10 @@ import {
   pairedRuntimeBrowserClientHostId,
   pairedRuntimeBrowserClientHostsPage,
   registerPairedRuntimeBrowserClientHostPageQuery,
+  registerPairedRuntimeBrowserClientHostRetirement,
   type ClientHostRouteIdentity
 } from './paired-runtime-browser-client-host-state'
+import { noteRuntimeEnvironmentTransportPublished } from '../../../ipc/runtime-environments/connections/runtime-environment-transport-publication'
 
 export {
   configurePairedRuntimeBrowserClientHostsForOrcaProfile,
@@ -170,6 +172,9 @@ const browserClientHosts =
 registerPairedRuntimeBrowserClientHostPageQuery((environmentId, browserPageId) =>
   browserClientHosts.hostsPage(environmentId, browserPageId)
 )
+registerPairedRuntimeBrowserClientHostRetirement((environmentId, error) =>
+  retirePairedRuntimeBrowserClientHostEnvironment(environmentId, error)
+)
 
 export async function startPairedRuntimeBrowserClientHost(options: {
   environment: KnownRuntimeEnvironment
@@ -214,6 +219,8 @@ export async function startPairedRuntimeBrowserClientHost(options: {
   })
   const previous = clientHostRouteIdentities.get(options.environment.id)
   clientHostRouteIdentities.set(options.environment.id, routeIdentity)
+  // A host that finishes starting after its server's removal scan must still be retired.
+  noteRuntimeEnvironmentTransportPublished(options.environment.id)
   if (JSON.stringify(previous) !== JSON.stringify(routeIdentity)) {
     notifyRouteProfilesChanged()
   }

@@ -9,6 +9,7 @@ import { runtimeEnvironmentConnectionPairingKey as getPairingKey } from '../conn
 import { createRuntimeEnvironmentStatusOwner } from './runtime-environment-status-owner'
 import { isRuntimeEnvironmentManuallyDisconnected } from '../connectivity/runtime-environment-manual-disconnect'
 import type * as Transports from '../connections/runtime-environment-request-connections'
+import { noteRuntimeEnvironmentTransportPublished } from '../connections/runtime-environment-transport-publication'
 
 type RegistryTransports = Pick<
   typeof Transports,
@@ -70,6 +71,7 @@ export function createRuntimeEnvironmentStatusOwnerRegistry({
       })
       cached = { key, owner }
       statusOwners.set(environment.id, cached)
+      noteRuntimeEnvironmentTransportPublished(environment.id)
       if (isRuntimeEnvironmentManuallyDisconnected(environment.id)) {
         owner.dispose()
       }

@@ -14,6 +14,7 @@ let activeOrcaProfileId: string | null = null
 // Storage operations need a route identity even without an open page.
 export const clientHostRouteIdentities = new Map<string, ClientHostRouteIdentity>()
 let hostPageQuery: ((environmentId: string, browserPageId: string) => boolean) | null = null
+let hostRetirement: ((environmentId: string, error: Error) => Promise<boolean>) | null = null
 
 export function configurePairedRuntimeBrowserClientHostsForOrcaProfile(options: {
   orcaProfileId: string
@@ -42,6 +43,25 @@ export function registerPairedRuntimeBrowserClientHostPageQuery(
   query: (environmentId: string, browserPageId: string) => boolean
 ): void {
   hostPageQuery = query
+}
+
+export function registerPairedRuntimeBrowserClientHostRetirement(
+  retire: (environmentId: string, error: Error) => Promise<boolean>
+): void {
+  hostRetirement = retire
+}
+
+/** Queues the environment's host retirement now, synchronously, so a same-ID re-add that resolves
+ *  later queues its new host behind it; null when no host was ever loaded. */
+export function retireLoadedPairedRuntimeBrowserClientHostEnvironment(
+  environmentId: string,
+  error: Error
+): Promise<boolean> | null {
+  return hostRetirement ? hostRetirement(environmentId, error) : null
+}
+
+export function listPairedRuntimeBrowserClientHostEnvironmentIds(): Iterable<string> {
+  return clientHostRouteIdentities.keys()
 }
 
 export function hasLoadedPairedRuntimeBrowserClientHosts(): boolean {

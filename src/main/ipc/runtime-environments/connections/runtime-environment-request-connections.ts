@@ -32,6 +32,7 @@ import { noteRuntimeEnvironmentSharedControlContact } from '../status/runtime-en
 import { declareWslHostClient } from '../../../wsl/host-lifecycle/wsl-host-client-declaration'
 import { onWslHostIdleStopCleared } from '../../../wsl/host-lifecycle/wsl-host-idle-stop'
 import { declarePairedDesktopAccount } from './paired-desktop-account-declaration'
+import { noteRuntimeEnvironmentTransportPublished } from './runtime-environment-transport-publication'
 
 type CachedRuntimeConnection = {
   pairingKey: string
@@ -96,6 +97,7 @@ export function sendRemoteRuntimeConnectionRequest<TResult>(
       )
     }
     requestConnections.set(environmentId, cached)
+    noteRuntimeEnvironmentTransportPublished(environmentId)
   }
   return cached.connection.request(method, params, timeoutMs, signal)
 }
@@ -317,6 +319,7 @@ function getSharedControlConnection(
       })
     cached = { pairingKey, answeredAt: () => answeredAt, connection }
     sharedControlConnections.set(environmentId, cached)
+    noteRuntimeEnvironmentTransportPublished(environmentId)
     const entry = cached
     // Ready requires this socket's own server frame, which stamps its answer time.
     setSharedControlAnswerSource(environmentId, entry.connection, () =>
