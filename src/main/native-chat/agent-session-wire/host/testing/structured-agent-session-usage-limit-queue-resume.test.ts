@@ -113,3 +113,22 @@ it("refuses when the chat's account moves during Resume's last pause read", asyn
   expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
   await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
 })
+
+it('refuses when the account moves while the Resume waits in the writer lane', async () => {
+  const { current, journal, card, setClock, moveAccount } = await limitedChatWithQueuedMail()
+  setClock(RESET + 1)
+  const write = journal.write.bind(journal)
+  // The pre-write check has passed by the time the tombstone is handed to the writer.
+  journal.write = (operation, prepare) => {
+    if (operation.kind === 'queue-resume') {
+      moveAccount()
+    }
+    return write(operation, prepare)
+  }
+  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: false } })
+  journal.write = write
+  expect(await current.queuePause()).toEqual({ reason: 'failed' })
+  expect(await current.handoff(card)).toBeUndefined()
+  expect(await current.resume()).toMatchObject({ ok: true, value: { resumed: true } })
+  await eventually(async () => expect((await current.handoff(card))?.handedOverAt).toBeDefined())
+})
