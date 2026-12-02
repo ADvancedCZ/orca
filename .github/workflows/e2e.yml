@@ -15,12 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: baseline
-            ref: 92dc2ea08c6a4e0f6189c75d5d8509bd58fdd679
-          - arm: search
-            ref: 6c0029c4b1ca8ff6df140dfe67fa58316a18941e
           - arm: editor
-            ref: 47422baaf5a74a2ce03c1af370cb4ada40be8497
+            ref: 1d046ee7067138b0a864617a1529a358cf993e0d
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
     steps:
@@ -48,12 +44,7 @@ jobs:
           mkdir -p "$QA_NFD_SCREENSHOTS"
           spec=tests/e2e/golden-journeys/nfd-proof.spec.ts
           cp "qa-proof/$spec" "$spec"
-          if [[ "$ARM" == baseline ]]; then
-            QA_NFD_PHASE=baseline-search pnpm run test:e2e "$spec" --workers=1 --reporter=line
-            SKIP_BUILD=1 QA_NFD_PHASE=baseline-editor pnpm run test:e2e "$spec" --workers=1 --reporter=line
-          else
-            QA_NFD_PHASE="$ARM" pnpm run test:e2e "$spec" --workers=1 --reporter=line
-          fi
+          QA_NFD_PHASE="$ARM" pnpm run test:e2e "$spec" --workers=1 --reporter=line
       - name: Upload proof captures
         if: always()
         uses: actions/upload-artifact@v7

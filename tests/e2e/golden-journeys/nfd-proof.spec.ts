@@ -124,3 +124,76 @@ for (const order of ['explorer-first', 'source-control-first', 'legacy-tab'] as 
     })
   })
 }
+
+test('a pending filename lookup keeps a double-clicked tab without taking focus back', async ({
+  electronApp,
+  orcaPage: page,
+  testRepoPath,
+  registerPostElectronShutdownCleanup
+}) => {
+  test.skip(process.platform !== 'darwin' || phase !== 'editor')
+  const name = '메모.md'
+  const fixture = createGoldenWorktree(testRepoPath, 'unicode-open-intent')
+  registerPostElectronShutdownCleanup(async () => cleanupGoldenWorktree(testRepoPath, fixture))
+  const requested = join(fixture.worktreePath, name)
+  const listed = join(fixture.worktreePath, nfd(name))
+  const other = join(fixture.worktreePath, 'Another file.txt')
+  writeFileSync(listed, '# Seeded note\n')
+  writeFileSync(other, 'Second file\n')
+  await page.setViewportSize({ width: 1120, height: 760 })
+  await waitForSessionReady(page)
+  await activateGoldenWorktree(page, testRepoPath, fixture.worktreePath)
+
+  await page.evaluate(async ({ actualPath, composedPath, otherPath, name }) => {
+    await window.api.fs.stat({ filePath: actualPath })
+    const state = window.__store!.getState()
+    const worktreeId = state.activeWorktreeId!
+    state.openFile({
+      filePath: otherPath, relativePath: 'Another file.txt', worktreeId,
+      language: 'plaintext', mode: 'edit'
+    }, { preview: false })
+    state.openFile({
+      filePath: composedPath, relativePath: name, worktreeId,
+      language: 'markdown', mode: 'edit'
+    }, { preview: true })
+  }, { actualPath: listed, composedPath: requested, otherPath: other, name })
+  await openFileExplorer(page)
+
+  await electronApp.evaluate(({ app, ipcMain }, requestedPath) => {
+    if (app.getPath('home') !== process.env.ORCA_E2E_HOME_DIR) {
+      throw new Error('Expected an isolated Electron profile')
+    }
+    const stat = Reflect.get(ipcMain, '_invokeHandlers')?.get('fs:stat')
+    if (typeof stat !== 'function') {
+      throw new Error('Filesystem stat handler has not loaded')
+    }
+    let release: (() => void) | undefined
+    const wait = new Promise<void>((resolve) => { release = resolve })
+    const gate = { pending: false, release }
+    Reflect.set(globalThis, 'unicodeProofStatGate', gate)
+    ipcMain.removeHandler('fs:stat')
+    ipcMain.handle('fs:stat', async (event, args) => {
+      if (args.filePath === requestedPath && args.unicodeSpellingRoot) {
+        gate.pending = true
+        await wait
+      }
+      return stat(event, args)
+    })
+  }, requested)
+  const fileTab = page.locator('[data-tab-id]').filter({ hasText: name })
+  const otherTab = page.locator('[data-tab-id]').filter({ hasText: 'Another file.txt' })
+  const release = () => electronApp.evaluate(() => Reflect.get(globalThis, 'unicodeProofStatGate')?.release?.())
+  try {
+    await expect(fileTab.locator('.italic')).toBeVisible()
+    await page.locator('[data-file-explorer-row]').filter({ hasText: nfd(name) }).dblclick()
+    await expect.poll(() => electronApp.evaluate(() => Reflect.get(globalThis, 'unicodeProofStatGate')?.pending)).toBe(true)
+    await otherTab.click()
+    await expect(otherTab).toHaveAttribute('data-active', 'true')
+    await release()
+    await expect(fileTab.locator('.italic')).toHaveCount(0)
+    await expect(fileTab).toHaveCount(1)
+    await expect(otherTab).toHaveAttribute('data-active', 'true')
+  } finally {
+    await release()
+  }
+})
