@@ -1,5 +1,6 @@
 import { defineMethod } from '../../core'
 import { WorktreeShow } from '../../../../../shared/rpc-contract/workspaces/worktree-params'
+import { listWorktreesWithLiveWorkers } from '../../../orchestration/db/worker-dispatch/live-workers-by-worktree'
 
 export const WORKTREE_SHOW_METHOD = defineMethod({
   name: 'worktree.show',
@@ -11,6 +12,17 @@ export const WORKTREE_SHOW_METHOD = defineMethod({
     })
     return {
       worktree,
+      ...(params.includeLiveChildWorkers
+        ? {
+            liveChildWorktreeIds: worktree.childWorktreeIds.length
+              ? listWorktreesWithLiveWorkers(
+                  runtime.getExistingOrchestrationDb(),
+                  worktree.childWorktreeIds,
+                  worktree.hostId
+                )
+              : []
+          }
+        : {}),
       ...(runtime.readBotWorkspacePlace(worktree.id, worktree.hostId) !== null
         ? { botOwned: true as const }
         : {})

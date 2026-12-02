@@ -15,6 +15,15 @@ export type WorktreeRemovalRequest = {
   allowFailedArchiveHook: boolean
 }
 
+export function refuseRemovalWithLiveChildren(worktreeIds: readonly string[] | undefined): void {
+  if (worktreeIds?.length) {
+    throw new RuntimeClientError(
+      'worktree_has_live_children',
+      `Removing this worktree would detach children with active workers (${worktreeIds.join(', ')}). Finish or stop their workers first, or pass --force to detach them.`
+    )
+  }
+}
+
 /** Callers act on the exit status, so ask the host for Git's outcome rather than acceptance. */
 export async function requestWorktreeRemoval(
   client: RuntimeClient,

@@ -7,8 +7,8 @@ import type {
   RuntimeWorktreeSetResult
 } from '../../shared/worktree/catalog/runtime-worktree-contracts'
 import type { CommandHandler } from '../dispatch/dispatch'
-import { printHookWarning, printPreservedBranchWarning } from './worktree-removal-warnings'
-import { requestWorktreeRemoval } from './worktree-removal-request'
+import { printHookWarning, printWorktreeRemovalResult } from './worktree-removal-warnings'
+import { refuseRemovalWithLiveChildren, requestWorktreeRemoval } from './worktree-removal-request'
 import { removeIfFolderWorkspace, setIfFolderWorkspace } from './folder-workspace-mutations'
 import { formatWorktreeList, formatWorktreeShow } from './workspace-format'
 import { printResult } from '../output/command-result-output'
@@ -263,9 +263,11 @@ export const WORKTREE_HANDLERS: Record<string, CommandHandler> = {
     if (await removeIfFolderWorkspace(client, flags, worktree, json)) {
       return
     }
-    const resolved = await client.call<{ worktree: RuntimeWorktreeRecord }>('worktree.show', {
-      worktree
-    })
+    const force = flags.get('force') === true
+    const resolved = await client.call<{
+      worktree: RuntimeWorktreeRecord
+      liveChildWorktreeIds?: string[]
+    }>('worktree.show', { worktree, ...(force ? {} : { includeLiveChildWorkers: true }) })
     const hostId = resolved.result.worktree.hostId
     if (!hostId) {
       throw new RuntimeClientError(
@@ -280,24 +282,22 @@ export const WORKTREE_HANDLERS: Record<string, CommandHandler> = {
       )
     }
     await refuseRemovalFromOwnTerminal(client, resolved.result.worktree)
+    if (!force) {
+      refuseRemovalWithLiveChildren(resolved.result.liveChildWorktreeIds)
+    }
     const result = await requestWorktreeRemoval(client, {
       worktree,
       hostId,
-      force: flags.get('force') === true,
+      force,
       deleteBranch: flags.get('delete-branch') === true,
       runHooks: flags.get('run-hooks') === true,
       // Archive failure waivers protect user data separately from --force's PTY-stop waiver.
       allowFailedArchiveHook: flags.get('allow-failed-archive-hook') === true
     })
-    printHookWarning(result.result, json)
-    printPreservedBranchWarning(result.result, json)
-    printResult(result, json, (value) =>
-      // Hosts that predate waiting answer on acceptance.
-      value.removing
-        ? 'removed: false\nOrca is still deleting the checkout in the background.'
-        : value.removed === true
-          ? 'removed: true'
-          : 'Removal is not confirmed.'
+    printWorktreeRemovalResult(
+      result,
+      json,
+      force ? resolved.result.worktree.childWorktreeIds : undefined
     )
   }
 }
