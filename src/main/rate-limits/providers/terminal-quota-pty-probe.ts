@@ -1,11 +1,12 @@
-﻿import { mkdtemp, rm } from 'node:fs/promises'
+﻿import { chmod, mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { usesNodePtySpawnHelper } from '../../orcad/native-runtime/node-pty-spawn-helper'
 import type { IPty } from 'node-pty'
 import { resolveCommandOnLocalPath } from '../../ipc/command-path/command-path-resolver'
 import {
-  ensureNodePtySpawnHelperExecutable,
+  getNodePtySpawnHelperCandidates,
   spawnPtyExecutable
 } from '../../providers/local-pty/local-pty-executable-spawn'
 import { hostShellEnvironment } from '../../runtime/agent-session/environment/structured-agent-shell-environment'
@@ -43,7 +44,22 @@ export async function runHiddenQuotaPtyProbe<T>(options: {
   observe: (proc: IPty, signal: AbortSignal) => Promise<T | null>
 }): Promise<T | null> {
   const { spawn } = await import('node-pty')
-  ensureNodePtySpawnHelperExecutable()
+  if (usesNodePtySpawnHelper(process.platform)) {
+    for (const candidate of getNodePtySpawnHelperCandidates()) {
+      const info = await stat(candidate).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') {
+          throw error
+        }
+        return null
+      })
+      if (info) {
+        if ((info.mode & 0o111) === 0) {
+          await chmod(candidate, info.mode | 0o755)
+        }
+        break
+      }
+    }
+  }
   const dir = await mkdtemp(join(tmpdir(), 'orca-quota-devin-'))
   const lifetime = new AbortController()
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(12_000), lifetime.signal])
