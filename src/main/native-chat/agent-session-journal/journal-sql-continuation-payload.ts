@@ -1,5 +1,7 @@
 import type { AgentJournalRenderItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
+import type { NativeChatBlock } from '../../../shared/native-chat/native-chat-types'
 import type { JournalContinuedPayload } from './journal-reads'
+export { fitOversizedItemToBudget } from './journal-sql-continuation-budget-fit'
 
 // Rows under this size carry their whole text; a larger tool output or patch streams in byte chunks.
 export const CONTINUED_ROW_BYTES = 64 * 1024
@@ -23,6 +25,10 @@ const CLIP_TOOL_INPUT = `WHEN json_extract(p,'$.body.kind')='tool-call'
     CAST(substr(CAST(json_extract(p,'$.body.input') AS BLOB),1,${EXCERPT_BYTES}) AS TEXT)||char(10)||'…'||char(10)||
       CAST(substr(CAST(json_extract(p,'$.body.input') AS BLOB),-${EXCERPT_BYTES}) AS TEXT))`
 
+const BOUNDED_MESSAGE_BLOCK_BYTES = EXCERPT_BYTES * 2
+const COMPACT_IMAGE_REF_MAX_URL_CHARS = 2048
+const COMPACT_IMAGE_REF_MAX_BLOCK_BYTES = 4096
+
 const CLIP_MESSAGE_BLOCKS = `WHEN json_extract(p,'$.body.kind')='message'
     AND json_type(p,'$.body.blocks')='array'
     AND EXISTS(SELECT 1 FROM json_each(p,'$.body.blocks')
@@ -38,28 +44,67 @@ const CLIP_MESSAGE_BLOCKS = `WHEN json_extract(p,'$.body.kind')='message'
     FROM json_each(p,'$.body.blocks')
     ORDER BY CAST(key AS INTEGER)))`
 
+const MEANINGFUL_TEXT_PREDICATE = `json_extract(value,'$.type')='text'
+  AND json_type(value,'$.text')='text'
+  AND trim(COALESCE(json_extract(value,'$.text'),''),char(9,10,13,32))!=''`
+
+const COMPACT_IMAGE_REF_PREDICATE = `json_extract(value,'$.type')='image-ref'
+  AND json_type(value,'$.url')='text'
+  AND trim(COALESCE(json_extract(value,'$.url'),''),char(9,10,13,32))!=''
+  AND lower(json_extract(value,'$.url')) NOT LIKE 'data:%'
+  AND length(json_extract(value,'$.url'))<=${COMPACT_IMAGE_REF_MAX_URL_CHARS}
+  AND length(value)<=${COMPACT_IMAGE_REF_MAX_BLOCK_BYTES}
+  AND octet_length(value)<=${COMPACT_IMAGE_REF_MAX_BLOCK_BYTES}`
+
+const CLIPPED_TEXT_BLOCK_SQL = `CASE
+  WHEN octet_length(json_extract(value,'$.text'))>${BOUNDED_MESSAGE_BLOCK_BYTES}
+  THEN json_set(value,'$.text',
+    CAST(substr(CAST(json_extract(value,'$.text') AS BLOB),1,${EXCERPT_BYTES}) AS TEXT)||char(10)||'…'||char(10)||
+      CAST(substr(CAST(json_extract(value,'$.text') AS BLOB),-${EXCERPT_BYTES}) AS TEXT))
+  ELSE json(value)
+END`
+
+const TAGGED_TEXT_BLOCK_SQL = `CASE WHEN ${MEANINGFUL_TEXT_PREDICATE}
+  THEN printf('%010d:',CAST(key AS INTEGER))||(${CLIPPED_TEXT_BLOCK_SQL}) END`
+
+const TAGGED_IMAGE_REF_BLOCK_SQL = `CASE WHEN ${COMPACT_IMAGE_REF_PREDICATE}
+  THEN printf('%010d:',CAST(key AS INTEGER))||json(value) END`
+
+// Single-pass min/max aggregate projection over json_each (zero window functions, zero ORDER BY, zero temp B-tree).
+const CLIP_HANDOFF_MESSAGE_BLOCKS = `WHEN json_extract(p,'$.body.kind')='message'
+    AND json_type(p,'$.body.blocks')='array'
+  THEN (SELECT json_set(p,'$.body.blocks',
+    json_array(
+      min(${TAGGED_TEXT_BLOCK_SQL}),
+      max(${TAGGED_TEXT_BLOCK_SQL}),
+      min(${TAGGED_IMAGE_REF_BLOCK_SQL}),
+      max(${TAGGED_IMAGE_REF_BLOCK_SQL})
+    ))
+    FROM json_each(p,'$.body.blocks'))`
+
 /**
  * Built in SQLite, so neither the reader nor main holds a large text: a continued field keeps only
  * its start and end as an excerpt for the short hand-off summary, and is marked continued. The
  * subquery isn't flattened, so each text is extracted once.
  */
-const exportPayloadSql = (clipBoundedFields: boolean): string =>
+const exportPayloadSql = (mode: 'full' | 'bounded' | 'handoff'): string =>
   `CASE WHEN octet_length(payload_json)<=${CONTINUED_ROW_BYTES} THEN payload_json
   ELSE ${
-    clipBoundedFields
-      ? `(SELECT CASE ${CLIP_TOOL_INPUT} ${CLIP_MESSAGE_BLOCKS} ELSE p END
+    mode === 'full'
+      ? `(SELECT CASE ${EXPORT_CONTINUED_BRANCHES} ELSE p END
+          FROM (SELECT payload_json AS p,
+            json_extract(payload_json,'$.body.output.head') AS output,
+            json_extract(payload_json,'$.body.patch.head') AS patch LIMIT 1))`
+      : `(SELECT CASE ${CLIP_TOOL_INPUT} ${mode === 'handoff' ? CLIP_HANDOFF_MESSAGE_BLOCKS : CLIP_MESSAGE_BLOCKS} ELSE p END
           FROM (SELECT CASE ${EXPORT_CONTINUED_BRANCHES} ELSE p END AS p
             FROM (SELECT payload_json AS p,
               json_extract(payload_json,'$.body.output.head') AS output,
               json_extract(payload_json,'$.body.patch.head') AS patch LIMIT 1) LIMIT 1))`
-      : `(SELECT CASE ${EXPORT_CONTINUED_BRANCHES} ELSE p END
-          FROM (SELECT payload_json AS p,
-            json_extract(payload_json,'$.body.output.head') AS output,
-            json_extract(payload_json,'$.body.patch.head') AS patch LIMIT 1))`
   } END`
 
-export const EXPORT_PAYLOAD = exportPayloadSql(false)
-export const EXPORT_BOUNDED_PAYLOAD = exportPayloadSql(true)
+export const EXPORT_PAYLOAD = exportPayloadSql('full')
+export const EXPORT_BOUNDED_PAYLOAD = exportPayloadSql('bounded')
+export const EXPORT_HANDOFF_PAYLOAD = exportPayloadSql('handoff')
 export const ITEM_CLIPPED_SQL = `CASE WHEN octet_length(payload_json)>${CONTINUED_ROW_BYTES}
   AND (
     (json_extract(payload_json,'$.body.kind')='tool-call'
@@ -70,121 +115,70 @@ export const ITEM_CLIPPED_SQL = `CASE WHEN octet_length(payload_json)>${CONTINUE
         WHERE json_type(value,'$.text')='text' AND octet_length(json_extract(value,'$.text'))>${CONTINUED_TEXT_BYTES}))
   )
   THEN 1 ELSE 0 END`
+export const ITEM_HANDOFF_CLIPPED_SQL = `CASE WHEN octet_length(payload_json)>${CONTINUED_ROW_BYTES}
+  AND (
+    (json_extract(payload_json,'$.body.kind')='tool-call'
+      AND octet_length(json_extract(payload_json,'$.body.input'))>${CONTINUED_TEXT_BYTES})
+    OR (json_extract(payload_json,'$.body.kind')='message'
+      AND json_type(payload_json,'$.body.blocks')='array')
+  )
+  THEN 1 ELSE 0 END`
 
-function excerptText(text: string, allowance: number): string {
-  const buf = Buffer.from(text, 'utf8')
-  if (buf.length <= allowance) {
-    return text
+export function continuationProjectionSql(
+  bounded: boolean,
+  handoff: boolean
+): { payloadSql: string; clippedSql: string } {
+  if (!bounded) {
+    return { payloadSql: EXPORT_PAYLOAD, clippedSql: '0' }
   }
-  const half = Math.max(64, Math.floor(allowance / 2))
-  return `${buf.subarray(0, half).toString('utf8')}\n…\n${buf.subarray(-half).toString('utf8')}`
+  return handoff
+    ? { payloadSql: EXPORT_HANDOFF_PAYLOAD, clippedSql: ITEM_HANDOFF_CLIPPED_SQL }
+    : { payloadSql: EXPORT_BOUNDED_PAYLOAD, clippedSql: ITEM_CLIPPED_SQL }
 }
 
-export function fitOversizedItemToBudget(item: AgentJournalRenderItem, maxBytes: number): boolean {
-  if (maxBytes <= 0) {
+const TAGGED_BLOCK_PREFIX_RE = /^(\d{10}):([\s\S]*)$/
+
+export function decodeHandoffProjectedBlocks(item: AgentJournalRenderItem): boolean {
+  if (item.body.kind !== 'message' || !Array.isArray(item.body.blocks)) {
     return false
   }
-  if (item.body.kind === 'message') {
-    return fitOversizedMessageToBudget(item, maxBytes)
-  }
-  if (item.body.kind === 'tool-call') {
-    return fitOversizedToolCallToBudget(item, maxBytes)
-  }
-  return fitOversizedGenericItemToBudget(item, maxBytes)
-}
-
-function fitOversizedToolCallToBudget(item: AgentJournalRenderItem, maxBytes: number): boolean {
-  if (item.body.kind !== 'tool-call') {
+  const rawBlocks = item.body.blocks as unknown[]
+  const isProjected =
+    rawBlocks.length === 4 &&
+    rawBlocks.every((entry) => entry === null || typeof entry === 'string')
+  if (!isProjected) {
     return false
   }
-  const serializedInput =
-    typeof item.body.input === 'string' ? item.body.input : JSON.stringify(item.body.input ?? '')
-  const shellBytes = Buffer.byteLength(
-    JSON.stringify({ ...item, body: { ...item.body, input: '', output: undefined } }),
-    'utf8'
-  )
-  let changed = false
-  if (item.body.output) {
-    const outputBytes = Buffer.byteLength(item.body.output.head, 'utf8')
-    const outputLimit = Math.max(256, Math.floor((maxBytes - shellBytes) / 2) - 128)
-    if (outputBytes > outputLimit) {
-      item.body = {
-        ...item.body,
-        output: { ...item.body.output, head: excerptText(item.body.output.head, outputLimit) }
-      }
-      changed = true
-    }
-  }
-  const emptyInputBytes = Buffer.byteLength(
-    JSON.stringify({ ...item, body: { ...item.body, input: '' } }),
-    'utf8'
-  )
-  const remaining = Math.max(256, maxBytes - emptyInputBytes - 64)
-  if (Buffer.byteLength(serializedInput, 'utf8') > remaining) {
-    item.body = { ...item.body, input: excerptText(serializedInput, remaining) }
-    changed = true
-  }
-  return changed
-}
-
-function fitOversizedGenericItemToBudget(item: AgentJournalRenderItem, maxBytes: number): boolean {
-  const allowance = Math.max(256, maxBytes - 512)
-  const { body } = item
-  if (body.kind === 'diff' && Buffer.byteLength(body.patch.head, 'utf8') > allowance) {
-    item.body = { ...body, patch: { ...body.patch, head: excerptText(body.patch.head, allowance) } }
-    return true
-  }
-  if (
-    body.kind === 'status' &&
-    body.failure === undefined &&
-    Buffer.byteLength(body.text, 'utf8') > allowance
-  ) {
-    item.body = { ...body, text: excerptText(body.text, allowance) }
-    return true
-  }
-  if (
-    body.kind === 'approval' &&
-    body.detail !== null &&
-    Buffer.byteLength(body.detail, 'utf8') > allowance
-  ) {
-    item.body = { ...body, detail: excerptText(body.detail, allowance) }
-    return true
-  }
-  if (body.kind === 'question' && Buffer.byteLength(body.question, 'utf8') > allowance) {
-    item.body = { ...body, question: excerptText(body.question, allowance) }
-    return true
-  }
-  return false
-}
-
-function fitOversizedMessageToBudget(item: AgentJournalRenderItem, maxBytes: number): boolean {
-  if (item.body.kind !== 'message' || item.body.blocks.length === 0) {
-    return false
-  }
-  const kept: typeof item.body.blocks = []
-  let used = Buffer.byteLength(
-    JSON.stringify({ ...item, body: { ...item.body, blocks: [] } }),
-    'utf8'
-  )
-  let changed = false
-  for (const block of item.body.blocks) {
-    const size = Buffer.byteLength(JSON.stringify(block), 'utf8') + 1
-    if (used + size <= maxBytes) {
-      kept.push(block)
-      used += size
+  const byIndex = new Map<number, NativeChatBlock>()
+  for (const entry of rawBlocks) {
+    if (typeof entry !== 'string') {
       continue
     }
-    changed = true
-    if (kept.length === 0 && 'text' in block && typeof block.text === 'string') {
-      const allowance = Math.max(256, maxBytes - used - 64)
-      kept.push({ ...block, text: excerptText(block.text, allowance) })
+    const match = TAGGED_BLOCK_PREFIX_RE.exec(entry)
+    if (!match) {
+      continue
     }
-    break
+    const index = Number(match[1])
+    if (byIndex.has(index)) {
+      continue
+    }
+    const parsed = JSON.parse(match[2]) as Record<string, unknown>
+    if (parsed.type === 'image-ref' && typeof parsed.url === 'string') {
+      const compact: Record<string, unknown> = { type: 'image-ref', url: parsed.url }
+      if (typeof parsed.alt === 'string') {
+        compact.alt = parsed.alt
+      }
+      if (typeof parsed.mimeType === 'string') {
+        compact.mimeType = parsed.mimeType
+      }
+      byIndex.set(index, compact as unknown as NativeChatBlock)
+    } else {
+      byIndex.set(index, parsed as unknown as NativeChatBlock)
+    }
   }
-  if (changed) {
-    item.body = { ...item.body, blocks: kept }
-  }
-  return changed
+  const blocks = [...byIndex.entries()].sort((a, b) => a[0] - b[0]).map(([, block]) => block)
+  item.body = { ...item.body, blocks }
+  return true
 }
 
 export function continuedPayload(item: AgentJournalRenderItem, field: 'output' | 'patch') {

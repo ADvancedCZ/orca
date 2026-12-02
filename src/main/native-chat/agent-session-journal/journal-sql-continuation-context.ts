@@ -15,19 +15,18 @@ import { readJournalStoredItem } from './journal-stored-output-rows'
 import { hasJournalStoredOutput, journalItemOutputPreview } from './journal-stored-output'
 import {
   hasAcceptedOrdinarySubmissionAfter,
-  hasJournalConversationHistorySinceClear,
-  hydrateContinuationRows,
-  readIndexedConversationFallbackRows
+  hasJournalConversationHistorySinceClear
 } from './journal-sql-history-existence'
+import {
+  type HydratedContinuationEntry,
+  hydrateContinuationRows
+} from './journal-sql-continuation-hydrate'
+import { mergeIndexedConversationFallback } from './journal-sql-continuation-fallback'
 import {
   readAllContinuationSubmissions,
   readSelectedItemSubmissions
 } from './journal-sql-continuation-submissions'
-import {
-  EXPORT_BOUNDED_PAYLOAD,
-  EXPORT_PAYLOAD,
-  ITEM_CLIPPED_SQL
-} from './journal-sql-continuation-payload'
+import { continuationProjectionSql } from './journal-sql-continuation-payload'
 import { EXPORT_STORED_BLOB, continuedPayload } from './journal-stored-output-continuation'
 
 const PAGE = 256
@@ -100,28 +99,28 @@ function readJournalDomainContinuationContext(
       WHERE session_id=? AND epoch=? AND hidden=0 AND context_clear=1`)
       .get(target.sessionId, target.epoch)?.sequence ?? 0
   )
+  const emptyContext = (
+    extra: Partial<JournalContinuationContext>
+  ): JournalContinuationContext => ({
+    cursor,
+    items: [],
+    submissions: [],
+    continued: [],
+    truncated: false,
+    ...extra
+  })
   if (boundary?.checkHistoryOnly) {
-    return {
-      cursor,
-      items: [],
-      submissions: [],
-      continued: [],
-      truncated: false,
+    return emptyContext({
       hasConversationHistory: hasJournalConversationHistorySinceClear(
         db,
         target,
         clear,
         boundary.beforeFence
       )
-    }
+    })
   }
   if (boundary?.checkConsumedAfterSequence !== undefined) {
-    return {
-      cursor,
-      items: [],
-      submissions: [],
-      continued: [],
-      truncated: false,
+    return emptyContext({
       handoffAlreadyConsumed: hasAcceptedOrdinarySubmissionAfter(
         db,
         target,
@@ -129,7 +128,7 @@ function readJournalDomainContinuationContext(
         boundary.beforeFence,
         agentJournalSubmissionKey(boundary.excludeSubmission)
       )
-    }
+    })
   }
   const budget =
     boundary?.maxReplyBytes !== undefined ? { remainingBytes: boundary.maxReplyBytes } : undefined
@@ -138,6 +137,12 @@ function readJournalDomainContinuationContext(
       ? { remainingRows: boundary.maxScanRows ?? DEFAULT_FILTERED_SCAN_LIMIT }
       : undefined
   let truncated = false
+  const tailTrack = boundary?.excludeStatus
+    ? {
+        entries: [] as HydratedContinuationEntry[],
+        rejectedById: new Map<string, HydratedContinuationEntry>()
+      }
+    : undefined
   for (let after: SqliteBindings = []; ;) {
     const page = readJournalDomainContinuationItemsPage(
       db,
@@ -147,7 +152,8 @@ function readJournalDomainContinuationContext(
       after,
       budget,
       items.length,
-      scanBudget
+      scanBudget,
+      tailTrack
     )
     truncated ||= page.truncated
     for (const part of page.continued) {
@@ -159,26 +165,26 @@ function readJournalDomainContinuationContext(
     }
     after = page.next
   }
-  // If >256 excluded status/reasoning rows filled the tail, fetch newest prompts + prose via O(log N) indexes.
-  if (boundary?.excludeStatus && items.length === 0 && truncated) {
-    const fallbackRows = readIndexedConversationFallbackRows(
+  let mergedInOrder = false
+  if (boundary?.excludeStatus && truncated && tailTrack) {
+    const merged = mergeIndexedConversationFallback(
       db,
       target,
       clear,
-      boundary.beforeFence,
-      agentJournalSubmissionKey(boundary.excludeSubmission)
+      boundary,
+      tailTrack.entries,
+      budget !== undefined,
+      tailTrack.rejectedById
     )
-    const fallback = hydrateContinuationRows(
-      db,
-      [target.sessionId, target.epoch],
-      fallbackRows,
-      budget,
-      0
-    )
-    continued.push(...fallback.continued)
-    items.push(...fallback.items)
+    if (merged) {
+      items.length = 0
+      continued.length = 0
+      items.push(...merged.items)
+      continued.push(...merged.continued)
+      mergedInOrder = true
+    }
   }
-  if (budget) {
+  if (budget && !mergedInOrder) {
     items.reverse()
     continued.reverse()
     for (const part of continued) {
@@ -199,7 +205,11 @@ function readJournalDomainContinuationItemsPage(
   after: SqliteBindings,
   budget?: { remainingBytes: number },
   prior = 0,
-  scanBudget?: { remainingRows: number }
+  scanBudget?: { remainingRows: number },
+  tailTrack?: {
+    entries: HydratedContinuationEntry[]
+    rejectedById: Map<string, HydratedContinuationEntry>
+  }
 ): JournalContinuationItemsPage {
   const prefix = [target.sessionId, target.epoch] as const
   const [cmp, dir] = budget ? ['<', 'DESC'] : ['>', 'ASC']
@@ -210,9 +220,13 @@ function readJournalDomainContinuationItemsPage(
   if (pageLimit === 0) {
     return { items: [], continued: [], truncated: true, next: null }
   }
+  const { payloadSql, clippedSql } = continuationProjectionSql(
+    Boolean(budget),
+    Boolean(boundary?.excludeStatus)
+  )
   const rows = db
-    .prepare(`SELECT ${budget ? EXPORT_BOUNDED_PAYLOAD : EXPORT_PAYLOAD} AS payload_json,
-      ${budget ? ITEM_CLIPPED_SQL : '0'} AS clipped,
+    .prepare(`SELECT ${payloadSql} AS payload_json,
+      ${clippedSql} AS clipped,
       ${EXPORT_STORED_BLOB} AS output_blob, item_owner_json, kind, message_role, sequence, sequence_index, ordinal
     FROM journal_items INDEXED BY journal_items_visible_position
     WHERE session_id=? AND epoch=? AND hidden=0 AND sequence>?
@@ -225,6 +239,10 @@ function readJournalDomainContinuationItemsPage(
   const result = hydrateContinuationRows(db, prefix, rows, budget, prior, {
     excludeStatus: boundary?.excludeStatus,
     scanBudget,
+    onItem: tailTrack ? (entry) => tailTrack.entries.push(entry) : undefined,
+    onRejected: tailTrack
+      ? (entry) => tailTrack.rejectedById.set(entry.item.itemId, entry)
+      : undefined,
     onRow: (row) => {
       last = { sequence: row.sequence, sequence_index: row.sequence_index, ordinal: row.ordinal }
       count++
