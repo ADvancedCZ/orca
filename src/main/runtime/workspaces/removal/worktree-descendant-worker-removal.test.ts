@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { removeTree } from '../../../../shared/file-write/windows-transient-lock-removal'
 import { hostWorktreeTarget } from '../../../../shared/worktree/host-qualified-identity'
 import { composeWorktreeId } from '../../../../shared/worktree/id'
@@ -86,6 +86,11 @@ it('protects a parent from deletion while a descendant has an unsettled worker',
       .prepare(`INSERT INTO worker_dispatches (dispatch_id, state, worktree_id)
                   VALUES ('worker-1', 'starting', ?)`)
       .run(grandchild.id)
+    db.db
+      .prepare(`INSERT INTO worker_terminal_resources (
+          id, origin_dispatch_id, owner_dispatch_id, worktree_id, terminal_handle, host_scope
+        ) VALUES ('remote-terminal', 'remote-worker', 'remote-worker', ?, 'term_remote', ?)`)
+      .run(child.id, JSON.stringify({ kind: 'ssh', targetId: 'other-host' }))
     const provider = new LocalPtyProvider()
     const runtime = new OrcaRuntimeService(store, undefined, { getLocalProvider: () => provider })
     runtime.setOrchestrationDb(db)
@@ -108,10 +113,36 @@ it('protects a parent from deletion while a descendant has an unsettled worker',
       ok: false,
       error: { message: expect.stringContaining(grandchild.id) }
     })
+    expect(refused.ok || refused.error.message.includes(child.id)).toBe(false)
     expect(existsSync(parent.path)).toBe(true)
     expect((await runtime.showManagedWorktree(`id:${child.id}`)).parentWorktreeId).toBe(parent.id)
 
-    const forced = await remove(true)
+    const duringRemoval = Promise.withResolvers<void>()
+    const resumeRemoval = Promise.withResolvers<void>()
+    const acquireWatcher = runtime.acquireFileWatcherRemoval.bind(runtime)
+    vi.spyOn(runtime, 'acquireFileWatcherRemoval').mockImplementation(async (path) => {
+      duringRemoval.resolve()
+      await resumeRemoval.promise
+      return acquireWatcher(path)
+    })
+    const removing = remove(true)
+    try {
+      await Promise.race([
+        duringRemoval.promise,
+        removing.then((result) => {
+          throw new Error(
+            result.ok ? 'Removal settled before acquiring its watcher gate' : result.error.message
+          )
+        })
+      ])
+      expect(() => runtime.assertNoAncestorWorktreeRemoval(grandchild.id)).toThrow(
+        'A parent worktree is being removed'
+      )
+    } finally {
+      resumeRemoval.resolve()
+      await removing
+    }
+    const forced = await removing
     expect(forced, forced.ok ? undefined : forced.error.message).toMatchObject({
       ok: true,
       result: { removed: true, lineageWarning: expect.stringContaining(grandchild.id) }

@@ -18,3 +18,4 @@ export { removeRuntimeUnregisteredWorktree } from './runtime-unregistered-worktr
 export { removeStaleLocalWorktreeRegistration } from '../../../workspaces/removal/local-worktree-removal-recovery'
 export { cleanupUnusedWorktreePushTargetRemote } from '../../../ipc/worktrees/worktree-remote'
 export { archiveMarkStep } from '../archive/workspace-archive-checkout'
+export { checkDescendantWorkers } from './worktree-descendant-worker-removal'

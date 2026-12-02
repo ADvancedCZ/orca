@@ -17,8 +17,29 @@ import {
 } from './federation-effects'
 import type { FederationAttachStartInput } from '../../../../shared/rpc-contract/orchestration/orchestration-federation-start-params'
 import type { Worktree } from '../../../../shared/worktree/types'
+import { OrchestrationError } from '../orchestration-error'
 
 const TERMINAL_ONLY_MESSAGE = 'A federated worker starts a terminal agent only.'
+
+export async function reserveExistingFederatedWorkerWorkspace(
+  runtime: OrcaRuntimeService,
+  db: OrchestrationDb,
+  params: FederationAttachStartInput
+) {
+  const worktree = await runtime.showManagedTerminalWorkspace(params.worktree).catch(() => {
+    throw new OrchestrationError(
+      'worktree_not_found_on_server',
+      `Worktree ${params.worktree} was not found on the selected worker server.`
+    )
+  })
+  runtime.assertNoAncestorWorktreeRemoval(worktree.id, worktree.hostId)
+  db.recordRemoteAttachmentStage({
+    dispatchId: params.dispatchId,
+    stage: 'worktree_resolve',
+    worktreeId: worktree.id
+  })
+  return worktree
+}
 
 export async function launchFederatedWorkerAgent(args: {
   runtime: OrcaRuntimeService

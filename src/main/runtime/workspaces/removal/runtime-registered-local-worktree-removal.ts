@@ -60,6 +60,7 @@ async function acceptRuntimeRegisteredLocalWorktreeRemoval(args: {
   deleteBranch: boolean
   /** This removal archives the workspace rather than deleting it. */
   isArchive: boolean
+  checkWorkers: () => Pick<RemoveWorktreeResult, 'lineageWarning'>
   /** Legacy callers join accepted policy; explicit requests must match it. */
   requestedDeleteBranch?: boolean
   acquireWatcherRemoval: (path: string) => Promise<{ finish: (removed: boolean) => Promise<void> }>
@@ -118,7 +119,8 @@ async function acceptRuntimeRegisteredLocalWorktreeRemoval(args: {
   })
   const acceptedFields = {
     ...(archiveHookOverride ? { archiveHookOverride } : {}),
-    ...(warning ? { warning } : {})
+    ...(warning ? { warning } : {}),
+    ...args.checkWorkers()
   }
   if (!prepared) {
     const branch = normalizeLocalBranchRef(registeredWorktree.branch)
@@ -197,7 +199,7 @@ async function acceptRuntimeRegisteredLocalWorktreeRemoval(args: {
         if (notifyRemoved) {
           args.onRemoved()
         }
-        return result
+        return { ...result, ...acceptedFields }
       },
       publish: () => args.publish(),
       admissionFailed: () => gate.finish(false)

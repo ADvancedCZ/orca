@@ -1,5 +1,8 @@
 import { OrcaRuntimeWithResolveBrowserNetworkExecutionHostForWorktree } from '../../terminal/launch/terminal-workspace-scope'
-import { getRepoExecutionHostId } from '../../../../shared/execution-host/execution-host'
+import {
+  getRepoExecutionHostId,
+  type ExecutionHostId
+} from '../../../../shared/execution-host/execution-host'
 import type {
   WorktreeLineageInput,
   WorktreeLineageResolution
@@ -14,6 +17,7 @@ import type {
 } from '../../../../shared/worktree/lineage-types'
 import type { WorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
 import type { Repo } from '../../../../shared/repository/repo-types'
+import { assertNoAncestorWorktreeRemoval } from '../removal/ancestor-worktree-removal-fence'
 export abstract class RuntimeWorktreeLineageOperations extends OrcaRuntimeWithResolveBrowserNetworkExecutionHostForWorktree {
   /** `childRepo` scopes the parent to the new worktree's execution host (#12757). */
   resolveLineageForWorktreeCreate(
@@ -28,6 +32,17 @@ export abstract class RuntimeWorktreeLineageOperations extends OrcaRuntimeWithRe
 
   protected getOrchestrationDbIfAvailable(): OrchestrationDb | null {
     return this._orchestrationDb
+  }
+
+  assertNoAncestorWorktreeRemoval(worktreeId?: string, hostId: ExecutionHostId = 'local'): void {
+    if (this.store && worktreeId) {
+      assertNoAncestorWorktreeRemoval(
+        this.store,
+        this.removeManagedWorktreeInFlight,
+        worktreeId,
+        hostId
+      )
+    }
   }
 
   getNestedWorkerMaxDepth(): number {
