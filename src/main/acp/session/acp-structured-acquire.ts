@@ -34,6 +34,7 @@ import { AcpStructuredPrompts } from '../requests/acp-structured-prompts'
 import { acpRunRequests, acpToolFreeRun, stopAtToolWork } from './acp-tool-free-run'
 import { withAcpUrlElicitation } from '../requests/acp-url-elicitation'
 import { AcpLoadHistory } from '../history/acp-history-replay'
+import type { AcpReopenFailures } from './start/acp-reopen-recovery'
 import { asReattachHistory } from '../history/acp-reattach-history'
 import {
   reportAcpReadySessionUpdate,
@@ -54,6 +55,7 @@ export async function acquireAcpStructuredSession(input: {
   /** Protocol loss may precede process exit; null means startup has not produced a session. */
   onConnectionLost: (session: childState.AcpStructuredChild | null, error: Error) => void
   poisoned?: { has: (id: string) => boolean; clear: (id: string) => void }
+  reopenFailures?: AcpReopenFailures
   onSettled: AcpStructuredTurnsDeps['settle']
   forceClose: (sessionId: string, reason: string) => void
   /** Like `forceClose`, and its running turn ends interrupted at once. */
@@ -286,6 +288,7 @@ export async function acquireAcpStructuredSession(input: {
         onSettled: input.onSettled,
         onSessionLost: (error) => input.onConnectionLost(child, error),
         poisoned: input.poisoned,
+        reopenFailures: input.reopenFailures,
         onCancelTimeout: (reason) => input.recycleAfterCancelTimeout(sessionId, reason)
       })
         // Before the first turn, so no tool of this session runs without its identity.
