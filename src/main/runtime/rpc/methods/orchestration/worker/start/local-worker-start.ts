@@ -113,9 +113,10 @@ export async function startLocalWorker(args: {
   const creationTarget = createsWorktree
     ? await creationTargetFor(coordinatorWorktreeId)
     : undefined
-  const resolvedWorktree = await refuseUnmatchedWorkerSelector(targetLabel, () =>
-    resolveExistingWorkerWorkspace(runtime, creationTarget, existingWorktree)
-  )
+  let resolvedWorktree: Awaited<ReturnType<typeof placeWorkerAgent>>['worktree'] | undefined =
+    await refuseUnmatchedWorkerSelector(targetLabel, () =>
+      resolveExistingWorkerWorkspace(runtime, creationTarget, existingWorktree)
+    )
   if (terminal) {
     await assertExplicitWorkerUsable({
       runtime,
@@ -134,7 +135,6 @@ export async function startLocalWorker(args: {
   if (followUp?.retainedChat) {
     await runtime.ensureStructuredAgentSessionHost()
   }
-  runtime.assertNoAncestorWorktreeRemoval(resolvedWorktree?.id, resolvedWorktree?.hostId)
   const { run, started, retained, effects } = createLocalWorkerStartDispatch(args, {
     params,
     requestedWorktree,
@@ -203,13 +203,14 @@ export async function startLocalWorker(args: {
     })
     // New worktrees resolve host support after creation, so the final mode receipt may differ from preflight.
     mode = placed.mode
+    resolvedWorktree = placed.worktree
     terminalHandle = placed.terminalHandle
     const { structuredSession, setupReceipt } = placed
     const { workerChat, external, created, authority } = placedWorkerParty(placed, chat, terminal)
     const setupStage = {
       db,
       dispatchId: started.dispatch.id,
-      worktreeId: placed.worktree.id,
+      worktreeId: resolvedWorktree.id,
       terminalHandle,
       setup: setupReceipt,
       effects

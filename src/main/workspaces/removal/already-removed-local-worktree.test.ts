@@ -86,7 +86,6 @@ function deleteThroughRuntime(
   overrides: Partial<Parameters<typeof removeRuntimeRegisteredLocalWorktree>[0]> = {}
 ): Promise<RemoveWorktreeResult> {
   return removeRuntimeRegisteredLocalWorktree({
-    checkWorkers: () => ({}),
     repo: repo(),
     target: { id: `repo::${worktreePath}`, repoId: 'repo', path: worktreePath },
     registeredWorktree,

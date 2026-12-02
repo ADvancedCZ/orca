@@ -46,8 +46,7 @@ export function checkDescendantWorkers(
     getOrchestrationDb: () => runtime.getExistingOrchestrationDb(),
     worktreeIds: [...descendants],
     bots: [],
-    records: null,
-    workerHoldHost: hostId ?? 'local'
+    records: null
   })
   const affected =
     evidence.status === 'ok'

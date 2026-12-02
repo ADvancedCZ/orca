@@ -42,7 +42,6 @@ export type DispatchMetaRow = {
   creator_orca_session_id: string | null
   origin_ref: string | null
   coordinator_orca_session_id: string | null
-  host_scope: string | null
 }
 
 export type BotOrchestrationRawRows = {
@@ -62,8 +61,7 @@ const UNREAD_REPORT_TYPES_SQL = `('worker_done', 'escalation', 'merge_ready', 'h
 /** Queries ONLY rows touching `worktreeIds` using pinned/scoped indexes — never scans unrelated history. */
 export function queryBotOrchestrationRows(
   db: OrchestrationDb,
-  worktreeIds: readonly string[],
-  includeReportEvidence = true
+  worktreeIds: readonly string[]
 ): BotOrchestrationRawRows | null {
   const worktreeJson = JSON.stringify(worktreeIds)
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: query selects these exact columns.
@@ -158,7 +156,7 @@ export function queryBotOrchestrationRows(
     const metaRows = db.db
       .prepare(
         `SELECT d.id, d.run_id, d.status, d.assignee_handle, d.assignee_orca_session_id,
-                d.creator_orca_session_id, d.origin_ref, r.coordinator_orca_session_id, d.host_scope
+                d.creator_orca_session_id, d.origin_ref, r.coordinator_orca_session_id
            FROM json_each(?) AS target
            CROSS JOIN dispatch_contexts AS d ON d.id = target.value
            LEFT JOIN runs AS r ON r.id = d.run_id`
@@ -167,8 +165,6 @@ export function queryBotOrchestrationRows(
     for (const row of metaRows) {
       dispatchMetaById.set(row.id, row)
     }
-  }
-  if (includeReportEvidence && allDispatchIds.size > 0) {
     for (const row of db.db
       .prepare(
         `SELECT DISTINCT q.dispatch_id

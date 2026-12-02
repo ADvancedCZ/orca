@@ -4,7 +4,6 @@ import {
   isOrcaSessionId
 } from '../../../shared/agent-session/identity/orca-session-address'
 import type { Bot } from '../../../shared/bot-types'
-import type { ExecutionHostId } from '../../../shared/execution-host/execution-host'
 import { folderWorkspaceKey } from '../../../shared/workspace/identity/workspace-scope'
 import { readWorkerTerminalHostScope } from '../../../shared/orchestration/workers/worker-terminal-host-scope'
 import { WORKER_SETTLED_STATES } from '../../runtime/orchestration/terminal-authority/release/worker-terminal-ownership'
@@ -60,7 +59,6 @@ export function readBotOrchestrationSnapshot(args: {
   worktreeIds: readonly string[]
   bots: readonly Pick<Bot, 'folderWorkspaceId'>[]
   records?: AgentSessionRecordReader | null
-  workerHoldHost?: ExecutionHostId
 }): BotOrchestrationSnapshot {
   let db: OrchestrationDb | null
   try {
@@ -76,14 +74,14 @@ export function readBotOrchestrationSnapshot(args: {
     return { status: 'ok', byWorktreeId: new Map() }
   }
   try {
-    const raw = queryBotOrchestrationRows(db, args.worktreeIds, !args.workerHoldHost)
+    const raw = queryBotOrchestrationRows(db, args.worktreeIds)
     if (!raw) {
       return { status: 'ok', byWorktreeId: new Map() }
     }
     return {
       status: 'ok',
       byWorktreeId: aggregateBotOrchestrationRows(
-        args.workerHoldHost ? scopeWorkerHoldsToHost(raw, args.workerHoldHost) : raw,
+        raw,
         args.bots,
         args.records === undefined ? readAgentSessionRecordStore() : args.records
       )
@@ -91,51 +89,6 @@ export function readBotOrchestrationSnapshot(args: {
   } catch (error) {
     console.warn('[workspace-cleanup] Orchestration query failed; holding candidates', error)
     return { status: 'unverified' }
-  }
-}
-
-function worktreeHostOfWorkerScope(scope: string | null | undefined): ExecutionHostId | undefined {
-  const host = readWorkerTerminalHostScope(scope)
-  if (host.kind === 'local') {
-    return 'local'
-  }
-  return host.kind === 'remote' && host.scope?.kind === 'ssh'
-    ? `ssh:${host.scope.targetId}`
-    : undefined
-}
-
-function scopeWorkerHoldsToHost(
-  raw: BotOrchestrationRawRows,
-  hostId: ExecutionHostId
-): BotOrchestrationRawRows {
-  const terminalHosts = new Map<string, Set<ExecutionHostId>>()
-  const terminalIsInScope = (
-    row: BotOrchestrationRawRows['worktreeTerminals'][number]
-  ): boolean => {
-    const host = worktreeHostOfWorkerScope(row.host_scope)
-    if (!host) {
-      return true
-    }
-    for (const dispatchId of [row.origin_dispatch_id, row.owner_dispatch_id]) {
-      const known = terminalHosts.get(dispatchId) ?? new Set<ExecutionHostId>()
-      known.add(host)
-      terminalHosts.set(dispatchId, known)
-    }
-    return host === hostId
-  }
-  const worktreeTerminals = raw.worktreeTerminals.filter(terminalIsInScope)
-  const dispatchTerminals = raw.dispatchTerminals.filter(terminalIsInScope)
-  const dispatchIsInScope = ({ dispatch_id }: { dispatch_id: string }): boolean => {
-    const host = worktreeHostOfWorkerScope(raw.dispatchMetaById.get(dispatch_id)?.host_scope)
-    const terminalEvidence = terminalHosts.get(dispatch_id)
-    return host ? host === hostId : !terminalEvidence || terminalEvidence.has(hostId)
-  }
-  return {
-    ...raw,
-    worktreeTerminals,
-    dispatchTerminals,
-    localDispatches: raw.localDispatches.filter(dispatchIsInScope),
-    remoteAttachments: raw.remoteAttachments.filter(dispatchIsInScope)
   }
 }
 
