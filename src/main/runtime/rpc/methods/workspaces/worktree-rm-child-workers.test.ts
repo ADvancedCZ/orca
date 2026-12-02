@@ -11,6 +11,10 @@ import { removeTree } from '../../../../../shared/file-write/windows-transient-l
 import { hostWorktreeTarget } from '../../../../../shared/worktree/host-qualified-identity'
 import { composeWorktreeId } from '../../../../../shared/worktree/id'
 import {
+  folderWorkspaceKey,
+  worktreeWorkspaceKey
+} from '../../../../../shared/workspace/identity/workspace-scope'
+import {
   closeTestStores,
   createStore,
   makeRepo,
@@ -24,6 +28,7 @@ import { OrcaRuntimeService } from '../../../orca-runtime'
 import { OrchestrationDb } from '../../../orchestration/db/orchestration-db'
 import { RpcDispatcher } from '../../dispatcher'
 import { WORKTREE_METHODS } from './worktree'
+import { FOLDER_WORKSPACE_METHODS } from './folder-workspace'
 
 installRealWorkerThreadChildProcesses()
 
@@ -79,12 +84,28 @@ it('refuses a live child, reports explicit detachment, and accepts a settled chi
   const liveChild = addWorktree('live-child', parent)
   const settledParent = addWorktree('settled-parent')
   const settledChild = addWorktree('settled-child', settledParent)
+  const group = store.createProjectGroup({ name: 'Folders', createdFrom: 'manual' })
+  const folderPath = join(testState.dir, 'folder-parent')
+  await mkdir(folderPath)
+  const folder = store.createFolderWorkspace({ projectGroupId: group.id, folderPath })
+  const folderChild = addWorktree('folder-child')
+  const folderKey = folderWorkspaceKey(folder.id)
+  const folderChildKey = worktreeWorkspaceKey(folderChild.id)
+  store.setFolderParentLineage(hostWorktreeTarget({ id: folderChild.id, hostId: 'local' }), {
+    childWorkspaceKey: folderChildKey,
+    childInstanceId: folderChild.name,
+    parentWorkspaceKey: folderKey,
+    parentInstanceId: folder.id,
+    origin: 'cli',
+    capture: { source: 'explicit-cli-flag', confidence: 'explicit' },
+    createdAt: 1
+  })
   const db = new OrchestrationDb(':memory:')
   try {
     db.db
       .prepare(`INSERT INTO worker_dispatches (dispatch_id, state, worktree_id)
-      VALUES ('live', 'ready', ?), ('settled', 'succeeded', ?), ('other-host', 'ready', ?)`)
-      .run(liveChild.id, settledChild.id, settledChild.id)
+      VALUES ('live', 'ready', ?), ('settled', 'succeeded', ?), ('other-host', 'ready', ?), ('folder-worker', 'ready', ?)`)
+      .run(liveChild.id, settledChild.id, settledChild.id, folderChild.id)
     db.db
       .prepare(`INSERT INTO worker_terminal_resources
       (id, origin_dispatch_id, owner_dispatch_id, terminal_handle, host_scope)
@@ -93,13 +114,33 @@ it('refuses a live child, reports explicit detachment, and accepts a settled chi
     const provider = new LocalPtyProvider()
     const runtime = new OrcaRuntimeService(store, undefined, { getLocalProvider: () => provider })
     runtime.setOrchestrationDb(db)
-    const rpc = new RpcDispatcher({ runtime, methods: WORKTREE_METHODS })
+    const rpc = new RpcDispatcher({
+      runtime,
+      methods: [...WORKTREE_METHODS, ...FOLDER_WORKSPACE_METHODS]
+    })
     const client = new RuntimeClient(testState.dir, undefined, null, 'test-host', 'orca')
+    let legacyHost = false
     vi.spyOn(client, 'call').mockImplementation(async (method, params, options) => {
+      if (method === 'status.get') {
+        return {
+          id: method,
+          ok: true,
+          result: runtime.getStatus(),
+          _meta: { runtimeId: runtime.getRuntimeId() }
+        }
+      }
       const selection = options?.requestSelection
       const request = selection?.paramsForStatus(runtime.getStatus()) ?? params
       selection?.onDispatch?.()
-      const reply = await rpc.dispatch({ id: method, authToken: 'test', method, params: request })
+      const reply = await rpc.dispatch({
+        id: method,
+        authToken: 'test',
+        method,
+        params:
+          legacyHost && method === 'worktree.show' && request && typeof request === 'object'
+            ? { ...request, includeLiveChildWorkers: undefined }
+            : request
+      })
       if (!reply.ok) {
         throw new RuntimeClientError(reply.error.code, reply.error.message, reply.error.data)
       }
@@ -126,6 +167,14 @@ it('refuses a live child, reports explicit detachment, and accepts a settled chi
       parent.id
     )
 
+    legacyHost = true
+    await expect(remove(parent.id)).rejects.toMatchObject({
+      code: 'incompatible_runtime',
+      message: expect.stringContaining('or use --force')
+    })
+    expect(existsSync(parent.path)).toBe(true)
+    legacyHost = false
+
     await remove(parent.id, true)
     expect(JSON.parse(output.mock.lastCall?.[0])).toMatchObject({
       result: { removed: true, detachedChildWorktreeIds: [liveChild.id] }
@@ -137,6 +186,18 @@ it('refuses a live child, reports explicit detachment, and accepts a settled chi
     await remove(settledParent.id)
     expect(existsSync(settledParent.path)).toBe(false)
     expect(existsSync(settledChild.path)).toBe(true)
+
+    await expect(remove(folderKey)).rejects.toMatchObject({
+      code: 'worktree_has_live_children',
+      message: expect.stringContaining(folderChild.id)
+    })
+    expect(store.getWorkspaceLineage(folderChildKey)?.parentWorkspaceKey).toBe(folderKey)
+    await remove(folderKey, true)
+    expect(JSON.parse(output.mock.lastCall?.[0])).toMatchObject({
+      result: { removed: true, detachedChildWorktreeIds: [folderChild.id] }
+    })
+    expect(existsSync(folderPath)).toBe(true)
+    expect(store.getWorkspaceLineage(folderChildKey)).toBeUndefined()
   } finally {
     db.close()
   }

@@ -41,7 +41,8 @@ export function printPreservedBranchWarning(result: PreservedBranchResult, json:
 export function printWorktreeRemovalResult(
   response: RuntimeRpcSuccess<RuntimeWorktreeRemoveResult>,
   json: boolean,
-  childWorktreeIds: readonly string[] | undefined
+  childWorktreeIds: readonly string[] | undefined,
+  description?: string
 ): void {
   const { result } = response
   printHookWarning(result, json)
@@ -59,9 +60,11 @@ export function printWorktreeRemovalResult(
       value.removing
         ? 'removed: false\nOrca is still deleting the checkout in the background.'
         : value.removed === true
-          ? ['removed: true', ...(detached ? ['Detached child worktrees', ...detached] : [])].join(
-              '\n'
-            )
+          ? [
+              'removed: true',
+              ...(description ? [description] : []),
+              ...(detached ? ['Detached child worktrees', ...detached] : [])
+            ].join('\n')
           : 'Removal is not confirmed.'
   )
 }

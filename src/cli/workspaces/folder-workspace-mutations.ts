@@ -18,7 +18,8 @@ import {
   folderWorkspaceKey
 } from '../../shared/workspace/identity/workspace-scope'
 import { formatWorktreeShow } from './workspace-format'
-import { printHookWarning } from './worktree-removal-warnings'
+import { printWorktreeRemovalResult } from './worktree-removal-warnings'
+import { refuseRemovalWithLiveChildren } from './worktree-removal-request'
 import { printResult } from '../output/command-result-output'
 import { getOptionalStringFlag, getOptionalStringFlagAllowingEmpty } from '../arguments/flags'
 import { RuntimeClientError } from '../runtime/connection/types'
@@ -41,11 +42,15 @@ function refuseFolderFlags(flags: Flags, refusals: readonly [string, string][]):
 
 async function showFolderWorkspace(
   client: RuntimeClient,
-  folderId: string
-): Promise<RuntimeRpcSuccess<{ worktree: RuntimeWorktreeRecord }>> {
-  return client.call<{ worktree: RuntimeWorktreeRecord }>('worktree.show', {
+  folderId: string,
+  includeLiveChildWorkers?: true
+): Promise<
+  RuntimeRpcSuccess<{ worktree: RuntimeWorktreeRecord; liveChildWorktreeIds?: string[] }>
+> {
+  return client.call('worktree.show', {
     worktree: folderWorkspaceKey(folderId),
-    matchFolderWorkspaces: true
+    matchFolderWorkspaces: true,
+    ...(includeLiveChildWorkers ? { includeLiveChildWorkers } : {})
   })
 }
 
@@ -145,11 +150,11 @@ export async function removeIfFolderWorkspace(
     return false
   }
   const result = await removeFolderWorkspace(client, flags, folderId)
-  printHookWarning(result.result, json)
-  printResult(
+  printWorktreeRemovalResult(
     result,
     json,
-    () => 'removed: true\nOrca no longer lists this folder workspace; the folder stays on disk.'
+    result.result.detachedChildWorktreeIds,
+    'Orca no longer lists this folder workspace; the folder stays on disk.'
   )
   return true
 }
@@ -158,7 +163,9 @@ async function removeFolderWorkspace(
   client: RuntimeClient,
   flags: Flags,
   folderId: string
-): Promise<RuntimeRpcSuccess<RuntimeWorktreeRemoveResult>> {
+): Promise<
+  RuntimeRpcSuccess<RuntimeWorktreeRemoveResult & { detachedChildWorktreeIds?: string[] }>
+> {
   refuseFolderFlags(flags, [['delete-branch', 'does not apply: a folder workspace has no branch.']])
   const runHooks = flags.get('run-hooks') === true
   const allowFailedArchiveHook = flags.get('allow-failed-archive-hook') === true
@@ -178,14 +185,21 @@ async function removeFolderWorkspace(
     }
   }
   await refuseRemovalFromOwnTerminal(client, { id: folderWorkspaceKey(folderId) })
+  const force = flags.get('force') === true
+  if (!force) {
+    const preflight = await showFolderWorkspace(client, folderId, true)
+    refuseRemovalWithLiveChildren(preflight.result.liveChildWorktreeIds)
+  }
   const removal = await client.call<{
     deleted: boolean
     archiveHookOverride?: ArchiveHookOverride
+    detachedChildWorktreeIds?: string[]
   }>(
     'folderWorkspace.delete',
     {
       folderWorkspaceId: folderId,
       requireUniqueId: true,
+      ...(force ? { reportDetachedChildren: true } : {}),
       ...(runHooks ? { runHooks, allowFailedArchiveHook } : {})
     },
     { timeoutMs: worktreeRemovalReplyTimeoutMs(runHooks) }
@@ -197,6 +211,9 @@ async function removeFolderWorkspace(
     ...removal,
     result: {
       removed: true,
+      ...(force && removal.result.detachedChildWorktreeIds?.length
+        ? { detachedChildWorktreeIds: removal.result.detachedChildWorktreeIds }
+        : {}),
       ...(removal.result.archiveHookOverride
         ? { archiveHookOverride: removal.result.archiveHookOverride }
         : {})

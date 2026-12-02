@@ -62,7 +62,8 @@ export const FOLDER_WORKSPACE_METHODS = [
       return runtime.deleteFolderWorkspace(params.folderWorkspaceId, {
         requireUniqueId: params.requireUniqueId,
         runHooks: params.runHooks,
-        allowFailedArchiveHook: params.allowFailedArchiveHook
+        allowFailedArchiveHook: params.allowFailedArchiveHook,
+        reportDetachedChildren: params.reportDetachedChildren
       })
     }
   }),
