@@ -15,6 +15,7 @@ import { isOwnerNotSetUpPlaceholder } from '../usage/owner-usage-rate-limits'
 const PROVIDERS = [
   'claude',
   'codex',
+  'antigravity',
   'opencode-go',
   'kimi',
   'minimax',
@@ -48,12 +49,15 @@ export function enabledAgentUsageRoster(
         : provider === 'opencode-go'
           ? (enabled?.find((id) => id === 'opencode' || id === 'opencode2') ?? 'opencode')
           : provider
-    if (enabled && agent && !enabled.includes(agent)) {
+    const cursorIde =
+      provider === 'cursor' && rateLimits.cursorAuthConfigured && !disabled?.includes('cursor')
+    if (enabled && agent && !enabled.includes(agent) && !cursorIde) {
       continue
     }
     const snapshot = rateLimits[provider === 'opencode-go' ? 'opencodeGo' : provider]
     const visible = getVisibleUsageProvider(provider, snapshot, settings)
     const available =
+      provider === 'cursor' ||
       (provider === 'zcode' && rateLimits.zcodePlanApiKeyConfigured) ||
       isStatusBarItemAvailable(provider, detectedAgentIds)
     if (visible && available && statusBarItems.includes(provider)) {
@@ -72,9 +76,7 @@ export function enabledAgentUsageRoster(
     (a, b) => Number(isOwnerNotSetUpPlaceholder(a)) - Number(isOwnerNotSetUpPlaceholder(b))
   )
   const otherAgents = enabled ? enabled.filter((agent) => !meteredAgents.has(agent)) : []
-  const hasObservedReading = (agent: TuiAgent) =>
-    (agent === 'devin' && !!rateLimits.devinQuota) ||
-    (agent === 'antigravity' && !!rateLimits.antigravityUsage)
+  const hasObservedReading = (agent: TuiAgent) => agent === 'devin' && !!rateLimits.devinQuota
   otherAgents.sort((a, b) => Number(hasObservedReading(b)) - Number(hasObservedReading(a)))
   return {
     chips,

@@ -1,5 +1,5 @@
 import { runWithFinally } from '@/lib/run-with-finally'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useFloatingWorkspaceShortcutLabel } from '@/lib/keyboard/with-shortcut-hint'
 import { useAppStore } from '../../../store/index'
 import { selectFloatingWorkspaceHasUnread } from '../../../store/workspaces/floating/floating-workspace-unread-selector'
@@ -7,7 +7,7 @@ import type { ProviderRateLimits } from '../../../../../shared/agent-usage/rate-
 import { normalizeUsagePercentageDisplay } from '../../../../../shared/agent-usage/display/usage-percentage-display'
 import { normalizeStatusBarUsageMode } from '../../../../../shared/status-bar/status-bar-usage-mode'
 import { enabledAgentUsageRoster } from './enabled-agent-usage-roster'
-import { isUsageEmptyState } from './status-bar-provider-visibility'
+import { isAnyUsageProviderFetching, isUsageEmptyState } from './status-bar-provider-visibility'
 import {
   getUsageProviderAccountsSectionId,
   usageRowSignInOpensSettings
@@ -86,37 +86,15 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
       mountedRef.current = false
     }
   }, [])
-
   useEffect(() => {
     const closeMenu = (): void => setMenuOpen(false)
     window.addEventListener(CLOSE_ALL_CONTEXT_MENUS_EVENT, closeMenu)
     return () => window.removeEventListener(CLOSE_ALL_CONTEXT_MENUS_EVENT, closeMenu)
   }, [])
 
-  const handleRefresh = useCallback(async () => {
-    if (isRefreshing || getUsageOwnerHostScope(remoteOwner) === null) {
-      return
-    }
-    setIsRefreshing(true)
-    await runWithFinally(
-      async () => {
-        // Why: re-run PATH detection so a freshly-installed/removed CLI's bar appears/hides without restarting Orca.
-        await Promise.all([(refreshRemote ?? refreshRateLimits)(), refreshDetectedAgents()])
-      },
-      () => {
-        if (mountedRef.current) {
-          setIsRefreshing(false)
-        }
-      }
-    )
-  }, [isRefreshing, remoteOwner, refreshRemote, refreshRateLimits, refreshDetectedAgents])
-
   if (!statusBarVisible) {
     return null
   }
-
-  const { claude, codex, opencodeGo, kimi, minimax, grok, cursor, zcode } = rateLimits
-  const muse = rateLimits.muse
 
   // Use owner-specific durable setup flags; viewer credentials cannot establish remote configuration.
   const usageSettings = {
@@ -154,16 +132,7 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
   const anyVisible = hasUsageRoster || showResourceUsage
   const isEmptyUsageState = !roster.hasOwnerRoster && isUsageEmptyState(rateLimits, usageSettings)
   const showEmptyUsageCta = isEmptyUsageState && !usageEmptyStateDismissed
-  const anyFetching =
-    claude?.status === 'fetching' ||
-    codex?.status === 'fetching' ||
-    opencodeGo?.status === 'fetching' ||
-    kimi?.status === 'fetching' ||
-    minimax?.status === 'fetching' ||
-    grok?.status === 'fetching' ||
-    cursor?.status === 'fetching' ||
-    zcode?.status === 'fetching' ||
-    muse?.status === 'fetching'
+  const anyFetching = isAnyUsageProviderFetching(rateLimits)
 
   const floatingTerminalActionLabel = floatingTerminalOpen
     ? t('auto.components.status.bar.floatingWorkspace.minimize', 'Minimize Floating Workspace')
@@ -171,6 +140,27 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
   const showFloatingWorkspaceAttentionDot = !floatingTerminalOpen && hasFloatingUnread
 
   const hostScope = getUsageOwnerHostScope(remoteOwner)
+  const refreshUsage = async (redetect: boolean): Promise<void> => {
+    if (isRefreshing || !hostScope) {
+      return
+    }
+    const displayedAccounts = (['claude', 'codex'] as const).filter((provider) =>
+      roster.panelProviders.some((reading) => reading.provider === provider)
+    )
+    setIsRefreshing(true)
+    await runWithFinally(
+      () =>
+        Promise.all([
+          (refreshRemote ?? refreshRateLimits)(displayedAccounts),
+          redetect && refreshDetectedAgents()
+        ]),
+      () => {
+        if (mountedRef.current) {
+          setIsRefreshing(false)
+        }
+      }
+    )
+  }
   const handleUsageDetails = (): void => {
     if (!hostScope) {
       return
@@ -203,7 +193,7 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
     if (nextOpen) {
       usageMenuFocusHandoff.reset()
       recordFeatureInteraction('usage-tracking')
-      void handleRefresh().catch((error) => console.warn('[usage] menu refresh failed', error))
+      void refreshUsage(false).catch((error) => console.warn('[usage] menu refresh failed', error))
     }
     setUsageMenuOpen(nextOpen)
   }
@@ -217,7 +207,7 @@ export function useStatusBarController(floatingTerminalOpen: boolean) {
     floatingTerminalShortcut,
     handleManageAccounts: () => handleOpenProviderAccounts(null),
     handleOpenProviderAccounts,
-    handleRefresh,
+    handleRefresh: () => refreshUsage(true),
     handleUsageDetails,
     handleUsageMenuOpenChange,
     hasVisibleUsageMeters,

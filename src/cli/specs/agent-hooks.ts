@@ -3,15 +3,6 @@ import { LOCAL_COMMAND_FLAGS } from '../arguments/args'
 
 export const AGENT_HOOK_COMMAND_SPECS: CommandSpec[] = [
   {
-    path: ['antigravity-statusline'],
-    summary: 'Receive an Antigravity terminal quota reading from standard input',
-    usage: 'orca antigravity-statusline',
-    allowedFlags: [],
-    notes: [
-      'Use as the statusLine.command in Antigravity CLI settings when running agy in an Orca terminal.'
-    ]
-  },
-  {
     path: ['agent', 'hooks', 'prepare-codex'],
     summary: "Prepare a WSL pane's Orca-managed Codex home before a shell launch",
     usage: 'orca agent hooks prepare-codex',

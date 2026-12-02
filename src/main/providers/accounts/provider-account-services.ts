@@ -16,10 +16,10 @@ import { resolveInactiveCodexAccounts } from '../../rate-limits/inactive-codex-a
 import { normalizeClaudeRuntimeSelection } from '../../claude-accounts/selection/runtime-selection'
 import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../shared/agent-accounts/host-system-default-usage'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
-import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import { clearQuotaOnDevinAccountChange } from '../../devin/devin-quota-account'
+import { resolveProviderUsagePolicy } from './provider-usage-policy'
 
 export type ProviderAccountServices = {
   rateLimits: RateLimitService
@@ -34,7 +34,6 @@ export function createProviderAccountServices(
   options: {
     codexAccountLifecycle?: ConstructorParameters<typeof CodexAccountService>[3]
     setClaudeStatusLineListener: (listener: (event: ClaudeStatusLineRateLimits) => void) => void
-    setAntigravityStatusLineListener: (listener: (event: AntigravityUsageReading) => void) => void
   }
 ): ProviderAccountServices {
   const agentView = getClaudeAgentViewService()
@@ -64,7 +63,6 @@ export function createProviderAccountServices(
   // agy's saved accounts swap its one login, which a chat's running agy keeps: same as above, and
   // a chat still running a turn on the previous account says so.
   AGY_HOST_SELECTION.onChanged((committed) => {
-    rateLimits.setAntigravityUsage(null)
     void import('../../native-chat/agent-session-wire/host/structured-agent-session-saved-account-switch')
       .then(({ moveChatsToSelectedAccount }) =>
         moveChatsToSelectedAccount(
@@ -99,6 +97,7 @@ export function createProviderAccountServices(
   rateLimits.setKimiHomeResolver(() =>
     resolveKimiHome(resolveLocalAccountUsageTarget(store.getSettings()))
   )
+  rateLimits.setAntigravityFetchTarget(resolveLocalAccountUsageTarget(store.getSettings()))
   rateLimits.setClaudeFetchTarget(getInitialClaudeRateLimitTarget(store.getSettings()))
   const syncAccountRuntimeTargets = createAccountRuntimeTargetSettingsSync(
     rateLimits,
@@ -109,6 +108,13 @@ export function createProviderAccountServices(
       rateLimits.setDisabledTuiAgents(settings.disabledTuiAgents)
     }
     void agentView.reconcile(settings)
+    if (
+      'disabledTuiAgents' in updates ||
+      'claudeManagedAccounts' in updates ||
+      'codexManagedAccounts' in updates
+    ) {
+      rateLimits.reconcileProviderUsage()
+    }
     if (updates.claudeOAuthUsageEnabled === false) {
       rateLimits.discardClaudeOAuthUsage()
     } else if (updates.claudeOAuthUsageEnabled === true) {
@@ -167,7 +173,6 @@ export function createProviderAccountServices(
   options.setClaudeStatusLineListener((event) => {
     rateLimits.ingestLiveClaudeRateLimits(event)
   })
-  options.setAntigravityStatusLineListener((reading) => rateLimits.setAntigravityUsage(reading))
   rateLimits.setOpenCodeGoConfigResolver(
     () => {
       const settings = store.getSettings()
@@ -203,8 +208,32 @@ export function createProviderAccountServices(
     }
   })
   rateLimits.setClaudeOAuthUsageEnabledResolver(() => store.getSettings().claudeOAuthUsageEnabled)
-  // Hidden Muse meters must not spawn the Muse CLI.
-  rateLimits.setMuseUsageEnabledResolver(() => store.isStatusBarItemEnabled('muse'))
+  // Cache the two status-bar fields so policy lookups never rebuild full persisted UI maps.
+  const initialUI = store.getUI()
+  let lastStatusBarVisible = initialUI?.statusBarVisible !== false
+  let lastStatusBarItems = initialUI?.statusBarItems
+  rateLimits.setProviderUsagePolicyResolver((provider, context) =>
+    resolveProviderUsagePolicy(
+      provider,
+      store.getSettings(),
+      { statusBarVisible: lastStatusBarVisible, statusBarItems: lastStatusBarItems },
+      context
+    )
+  )
+  store.onUIChanged((ui) => {
+    const nextVisible = ui?.statusBarVisible !== false
+    const nextItems = ui?.statusBarItems
+    const itemsChanged =
+      nextItems !== lastStatusBarItems &&
+      (nextItems?.length !== lastStatusBarItems?.length ||
+        nextItems?.some((item, index) => item !== lastStatusBarItems?.[index]))
+    if (nextVisible === lastStatusBarVisible && !itemsChanged) {
+      return
+    }
+    lastStatusBarVisible = nextVisible
+    lastStatusBarItems = nextItems
+    rateLimits.reconcileProviderUsage()
+  })
   rateLimits.setNetworkProxySettingsResolver(() => store.getSettings())
   rateLimits.setInactiveClaudeAccountsResolver(() => {
     const settings = store.getSettings()

@@ -1,82 +1,36 @@
 import React from 'react'
 import { AgentIcon } from '@/components/agent/icons/AgentIcon'
 import { getAgentLabel } from '@/lib/agent-catalog/agent-catalog'
-import { uiDateTimeFormat, uiNumberFormat } from '@/i18n/ui-intl-formatters'
+import { uiDateTimeFormat } from '@/i18n/ui-intl-formatters'
 import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
 import type { TuiAgent } from '../../../../../shared/agent-launch/catalog/tui-agent'
 import type { UsagePercentageDisplay } from '../../../../../shared/agent-usage/display/usage-percentage-display'
 import type { RateLimitState } from '../../../../../shared/agent-usage/rate-limits/rate-limit-types'
-import type { StatusBarUsageMode } from '../../../../../shared/status-bar/status-bar-usage-mode'
-import { AntigravityUsageNoticeRow } from './AntigravityUsageNoticeRow'
 import { formatUsagePercentageLabel } from './usage-percentage-label'
-import { DetailMetric } from './UsageRosterMetrics'
+import { DetailMetric } from './usage-roster-metrics'
 import { validResetAt } from './usage-reset-caption'
 
 const TIMESTAMP: Intl.DateTimeFormatOptions = { dateStyle: 'short', timeStyle: 'short' }
-const QUANTITY: Intl.NumberFormatOptions = { maximumSignificantDigits: 8 }
 
 export function AgentUsageReadingRow({
   agent,
-  antigravity,
   devin,
   ownerUnreachable,
-  mode,
   display
 }: {
   agent: TuiAgent
-  antigravity: RateLimitState['antigravityUsage']
   devin: RateLimitState['devinQuota']
   ownerUnreachable: boolean
-  mode: StatusBarUsageMode
   display: UsagePercentageDisplay
 }): React.JSX.Element {
   const t = useTranslate()
   const locale = useIntlLocale()
   const dates = uiDateTimeFormat(TIMESTAMP, locale)
-  const quantities = uiNumberFormat(QUANTITY, locale)
   const name = getAgentLabel(agent)
   let summary: string | undefined
   let details: React.ReactNode
   if (ownerUnreachable) {
     summary = t('auto.components.status.bar.UsageRosterPanel.usageUnavailable', 'Usage unavailable')
-  } else if (agent === 'antigravity') {
-    if (!antigravity) {
-      return <AntigravityUsageNoticeRow mode={mode} />
-    }
-    summary = t(
-      'auto.components.status.bar.UsageRosterPanel.antigravitySource',
-      '{{account}} · CLI reading {{time}}',
-      {
-        account: antigravity.email,
-        time: dates.format(antigravity.updatedAt)
-      }
-    )
-    details = antigravity.buckets.map((bucket) => {
-      const values: string[] = []
-      if (bucket.remainingFraction !== null) {
-        values.push(formatUsagePercentageLabel((1 - bucket.remainingFraction) * 100, display, t))
-      }
-      if (bucket.remainingAmount !== null) {
-        values.push(
-          t('auto.components.status.bar.UsageRosterPanel.amountRemaining', '{{amount}} remaining', {
-            amount: quantities.format(bucket.remainingAmount)
-          })
-        )
-      }
-      if (bucket.resetsAt !== null) {
-        values.push(
-          t('auto.components.status.bar.UsageRosterPanel.resetDate', 'Reset {{time}}', {
-            time: dates.format(bucket.resetsAt)
-          })
-        )
-      }
-      return (
-        <div key={bucket.name} className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-medium text-foreground">{bucket.name}</span>
-          {values.join(' · ')}
-        </div>
-      )
-    })
   } else if (agent === 'devin') {
     const windows = [
       {

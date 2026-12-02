@@ -2,9 +2,9 @@
 title: Usage & rate-limit tracking
 ---
 
-Orca fetches usage for Claude Code, Codex, OpenCode Go, Kimi Code, MiniMax, Grok, Cursor, and GLM Coding Plan and surfaces it in the status bar, so you know how close you are to a rate limit before an agent stalls.
+Orca fetches usage for Claude Code, Codex, Antigravity, OpenCode Go, Kimi Code, MiniMax, Grok, Cursor, and GLM Coding Plan and surfaces it in the status bar, so you know how close you are to a rate limit before an agent stalls.
 
-Opening **Usage** or clicking **Refresh** asks the workspace host for current readings. For enabled Antigravity and Devin installations, the host runs a short background CLI session using the signed-in account. The last successful reading stays visible with its timestamp while the request runs or if the CLI is unavailable.
+Antigravity usage is read via `agy -p /usage` (requires `agy` 1.1.11 or newer) and is shown by default whenever `agy` is installed. Hide or disable it anytime from the status bar menu or **Settings → Appearance → Status bar**.
 
 ## What's shown
 
@@ -15,12 +15,6 @@ Opening **Usage** or clicking **Refresh** asks the workspace host for current re
 ## How it works
 
 Orca asks each provider for your usage over the network, using the login that agent already has or a key or session cookie you add in Orca Settings.
-
-### Antigravity terminal quota
-
-On supported Antigravity CLI versions, Orca reads the signed-in account's model quotas from the background session's status line. Interactive terminals launched from Orca's agent picker can also report quota when agent status hooks are enabled. The **Usage** menu shows each quota group the CLI reports, including its percentage or remaining amount and reset time when available. [Antigravity model quotas](https://antigravity.google/docs/cli/commands/usage)
-
-If you maintain your own status line, its script can pass a copy of its JSON input to `orca antigravity-statusline` and print its usual output. Use the Orca CLI from the same build as the terminal's host. [Antigravity status line configuration](https://antigravity.google/docs/cli/statusline/)
 
 ### Claude usage polling
 
@@ -45,9 +39,9 @@ The status bar always reflects the _active_ account. Other configured accounts a
 
 ## Usage roster
 
-Click the usage segment in the status bar to open the **Usage** popover. It lists the installed agents that are enabled in **Settings → Agents** on the workspace's host. An enabled agent can appear before its first reading. The individual status-bar switches control the meters visible while the popover is closed.
+Open **Usage** in the status bar to see the enabled agents installed on the selected host, including agents with no quota reading. The collapsed status bar follows your visibility settings. Opening the panel refreshes usage. The refresh button also checks which agents are installed.
 
-For Devin, the host runs the built-in `/usage` command. The popover shows the account quota windows reported by the CLI, with their percentages and reset times when available. Pro typically reports daily and weekly windows. Max reports a weekly window. [Devin plan quotas](https://docs.devin.ai/admin/billing/self-serve#how-quotas-work)
+For Devin, Orca reads the selected account's daily and weekly limits from the CLI's `/usage` screen. You can also run `/usage` in an active Devin terminal to update the panel.
 
 - **Detailed** — full bars, labels, and percentages for every window
 - **Compact** — only the tightest window per provider

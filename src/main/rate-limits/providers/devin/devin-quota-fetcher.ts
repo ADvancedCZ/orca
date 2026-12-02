@@ -5,7 +5,7 @@ import { HeadlessEmulator } from '../../../daemon/emulation/headless-emulator'
 import { selectedDevinQuotaAccount } from '../../../devin/devin-quota-account'
 import { devinQuotaLaunchAccount } from '../../../devin/devin-quota-launch-account'
 import { applyManagedDataAccountEnvironment } from '../../../managed-data-accounts/launch-environment'
-import { quotaCliLaunch, runHiddenQuotaPtyProbe } from '../terminal-quota-pty-probe'
+import { devinQuotaCliLaunch, runHiddenQuotaPtyProbe } from '../terminal-quota-pty-probe'
 import { parseDevinQuotaScreen } from './devin-quota-parser'
 
 function readUsageScreen(proc: IPty, signal: AbortSignal): Promise<DevinQuotaReading | null> {
@@ -76,7 +76,7 @@ export async function fetchDevinQuota(signal: AbortSignal): Promise<DevinQuotaRe
   if (account === undefined) {
     return null
   }
-  const launch = await quotaCliLaunch('devin')
+  const launch = await devinQuotaCliLaunch()
   if (!launch || signal.aborted) {
     return null
   }
@@ -87,10 +87,9 @@ export async function fetchDevinQuota(signal: AbortSignal): Promise<DevinQuotaRe
   }
   const reading = await runHiddenQuotaPtyProbe({
     ...launch,
-    agent: 'devin',
     signal,
-    args: () => ['--process-model', 'in-process', '--respect-workspace-trust', 'false'],
-    observe: (proc, _dir, lifetime) => readUsageScreen(proc, lifetime)
+    args: ['--process-model', 'in-process', '--respect-workspace-trust', 'false'],
+    observe: readUsageScreen
   })
   return selectedDevinQuotaAccount() === account ? reading : null
 }

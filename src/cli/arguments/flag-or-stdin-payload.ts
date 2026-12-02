@@ -32,19 +32,13 @@ export async function getFlagOrStdinPayload(
     : getRequiredStringFlag(flags, name)
 }
 
-export async function readStdin(label: string, maxBytes = Infinity): Promise<string> {
+export async function readStdin(label: string): Promise<string> {
   if (process.stdin.isTTY) {
     throw new RuntimeClientError('invalid_argument', `stdin ${label} requested but stdin is a TTY`)
   }
   const chunks: Buffer[] = []
-  let bytes = 0
   for await (const chunk of process.stdin) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
-    bytes += buffer.length
-    if (bytes > maxBytes) {
-      throw new RuntimeClientError('invalid_argument', `stdin ${label} exceeds ${maxBytes} bytes`)
-    }
-    chunks.push(buffer)
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
   }
   return Buffer.concat(chunks).toString('utf8')
 }

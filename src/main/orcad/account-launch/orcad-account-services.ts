@@ -10,7 +10,6 @@ import type {
   AiVaultPrepareSessionResumeResult
 } from '../../../shared/ai-vault/resume/ai-vault-resume-preparation'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
-import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
 import { resolveTuiAgentLaunchEnv } from '../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { createProviderAccountServices } from '../../providers/accounts/provider-account-services'
 import { createCodexRuntimeHomeLaunchPreparation } from '../../codex/configuration/homes/codex-runtime-home-launch-preparation'
@@ -52,9 +51,6 @@ export function createOrcadAccountServices(args: {
     listener: ((event: ClaudeStatusLineRateLimits) => void) | null
   ) => void
   registerCleanup: (cleanup: BackendServiceCleanup) => void
-  setAntigravityStatusLineListener: (
-    listener: ((event: AntigravityUsageReading) => void) | null
-  ) => void
   /** Client-provided account homes override host selection, as for PTYs. */
   clientCodexHomes: {
     selectLaunchHome: GetSelectedCodexHomePath
@@ -67,13 +63,11 @@ export function createOrcadAccountServices(args: {
   }
   const { store, clientCodexHomes } = args
   const services = createProviderAccountServices(store, {
-    setClaudeStatusLineListener: args.setClaudeStatusLineListener,
-    setAntigravityStatusLineListener: args.setAntigravityStatusLineListener
+    setClaudeStatusLineListener: args.setClaudeStatusLineListener
   })
   args.registerCleanup(() => {
     services.rateLimits.stop()
     args.setClaudeStatusLineListener(null)
-    args.setAntigravityStatusLineListener(null)
   })
   const { codexRuntimeHome } = services
   const prepareCodexHome = createCodexRuntimeHomeLaunchPreparation({

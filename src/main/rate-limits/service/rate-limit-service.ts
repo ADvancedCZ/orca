@@ -1,10 +1,8 @@
-import { refreshTerminalQuotas } from './service-terminal-quota-refresh'
 import type { BrowserWindow } from 'electron'
-import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
 import { hasMiniMaxSessionCookie } from '../../minimax/minimax-cookie-store'
 import { hasMiniMaxApiKey } from '../../minimax/minimax-api-key-store'
 import { hasZcodePlanApiKey } from '../../zcode/zcode-plan-api-key-store'
-import { RateLimitServiceTargetUsageRead } from './service-target-usage-read'
+import { RateLimitServiceDevinQuota } from './service-devin-quota'
 import {
   type CodexAccountSelectionTarget,
   normalizeCodexAccountSelectionTarget
@@ -18,96 +16,25 @@ import {
   type MiniMaxRateLimitConfig,
   type ClaudeOAuthUsageEnabledResolver,
   type MuseUsageEnabledResolver,
+  type ProviderUsagePolicyResolver,
   type ZcodePlanRateLimitConfig,
   type InactiveCodexAccountInfo
 } from './service-types'
+import { providerDisabledUsageSnapshot } from './disabled-usage-snapshot'
+import {
+  localAccountRuntimeTargetKey,
+  type LocalAccountRuntimeTarget
+} from '../../../shared/agent-accounts/local-account-runtime'
 import {
   type ClaudeAccountSelectionTarget,
   normalizeClaudeAccountSelectionTarget
 } from '../../claude-accounts/selection/runtime-selection'
 import type { InactiveClaudeAccount } from '../providers/claude/claude-managed-account-usage'
-import type {
-  DevinQuotaReading,
-  RateLimitState
-} from '../../../shared/agent-usage/rate-limits/rate-limit-types'
-import type { AntigravityUsageReading } from '../../../shared/agent-usage/rate-limits/antigravity-usage'
+import type { RateLimitState } from '../../../shared/agent-usage/rate-limits/rate-limit-types'
 import type { NetworkProxySettings } from '../../../shared/network/network-proxy'
 
-function matchesAntigravityLogin(reading: AntigravityUsageReading): boolean {
-  const selected = AGY_HOST_SELECTION.current()
-  return (
-    !selected || AGY_HOST_SELECTION.email(selected)?.toLowerCase() === reading.email.toLowerCase()
-  )
-}
-
-export class RateLimitService extends RateLimitServiceTargetUsageRead {
+export class RateLimitService extends RateLimitServiceDevinQuota {
   private lastOwnerReturnAt = Number.NEGATIVE_INFINITY
-  private disabledTuiAgents: RateLimitState['disabledTuiAgents']
-  private antigravityUsage: AntigravityUsageReading | null = null
-  private devinQuota: DevinQuotaReading | null = null
-
-  setDevinQuota(reading: DevinQuotaReading | null): void {
-    if (reading === this.devinQuota) {
-      return
-    }
-    if (
-      reading &&
-      (this.disabledTuiAgents?.includes('devin') ||
-        reading.updatedAt < (this.devinQuota?.updatedAt ?? 0))
-    ) {
-      return
-    }
-    this.devinQuota = reading
-    this.pushToRenderer()
-  }
-
-  setAntigravityUsage(reading: AntigravityUsageReading | null, refreshed = false): void {
-    const previous = this.antigravityUsage
-    if (
-      reading === previous ||
-      (reading &&
-        (this.disabledTuiAgents?.includes('antigravity') || !matchesAntigravityLogin(reading)))
-    ) {
-      return
-    }
-    if (reading && previous && reading.email === previous.email) {
-      if (reading.updatedAt < previous.updatedAt) {
-        return
-      }
-      if (
-        !refreshed &&
-        reading.updatedAt - previous.updatedAt < 60_000 &&
-        JSON.stringify(reading.buckets) === JSON.stringify(previous.buckets)
-      ) {
-        return
-      }
-    }
-    this.antigravityUsage = reading
-    this.pushToRenderer()
-  }
-
-  setDisabledTuiAgents(agents: NonNullable<RateLimitState['disabledTuiAgents']>): void {
-    this.disabledTuiAgents = agents
-    if (agents.includes('antigravity')) {
-      this.antigravityUsage = null
-    }
-    if (agents.includes('devin')) {
-      this.devinQuota = null
-    }
-    this.pushToRenderer()
-  }
-
-  protected override async runFetchAllCycle(
-    signal: AbortSignal,
-    options?: { force?: boolean }
-  ): Promise<void> {
-    const disabled = this.disabledTuiAgents
-    const fullCycle = super.runFetchAllCycle(signal, options)
-    if (!options?.force || !disabled) {
-      return fullCycle
-    }
-    await Promise.all([fullCycle, refreshTerminalQuotas(this, disabled, signal)])
-  }
 
   refreshOnOwnerReturn(): Promise<void> {
     const now = Date.now()
@@ -175,6 +102,11 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     this.lastInactiveClaudeFetchAt = 0
     this.lastClaudeCheckCompletedAt = null
     this.activeFailureStreakByProvider.claude = 0
+    this.providerUsageGate.clearSuspendedReading('claude')
+    if (!this.isProviderUsageEnabled('claude')) {
+      this.updateState({ ...this.state, claude: providerDisabledUsageSnapshot('claude') })
+      return
+    }
     this.updateState({ ...this.state, claude: this.claudeUsageWithoutOAuth() })
     if (!this.lastClaudeAuthSnapshot) {
       void this.fetchClaudeOnly({ force: true })
@@ -182,7 +114,62 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
   }
 
   setMuseUsageEnabledResolver(resolver: MuseUsageEnabledResolver): void {
-    this.museUsageEnabledResolver = resolver
+    this.providerUsageGate.setMuseUsageEnabledResolver(resolver)
+  }
+
+  setProviderUsagePolicyResolver(resolver: ProviderUsagePolicyResolver): void {
+    this.providerUsageGate.setProviderUsagePolicyResolver(resolver)
+    this.reconcileProviderUsage()
+  }
+
+  reconcileProviderUsage(options: { triggerRefresh?: boolean } = {}): boolean {
+    const { nextState, stateChanged, reEnabled, configuredOnlyChanged } =
+      this.providerUsageGate.reconcileState(this.state, this.usageViewers > 0, (provider) => {
+        this.activeFailureStreakByProvider[provider] = 0
+        if (provider === 'antigravity') {
+          this.antigravityFetchQueued = null
+        }
+      })
+
+    if (stateChanged) {
+      this.updateState(nextState)
+    }
+    if (
+      options.triggerRefresh !== false &&
+      (reEnabled || configuredOnlyChanged) &&
+      this.shouldBackgroundPoll()
+    ) {
+      if (this.isFetching) {
+        if (configuredOnlyChanged || this.getActiveWindowRefreshPlan(Date.now()).kind !== 'none') {
+          this.fullFetchQueued ??= { force: false }
+        }
+      } else if (configuredOnlyChanged) {
+        void this.fetchAll().catch(() => {})
+      } else {
+        void this.refreshIfWatched()
+      }
+    }
+    return reEnabled
+  }
+
+  setAntigravityFetchTarget(target: LocalAccountRuntimeTarget): void {
+    const changed =
+      localAccountRuntimeTargetKey(this.antigravityFetchTarget) !==
+      localAccountRuntimeTargetKey(target)
+    this.antigravityFetchTarget = target
+    if (!changed) {
+      return
+    }
+    this.abortAntigravityUsageFetch()
+    this.antigravityFetchGeneration += 1
+    this.activeFailureStreakByProvider.antigravity = 0
+    this.providerUsageGate.clearSuspendedReading('antigravity')
+    const nextAntigravity = this.isProviderUsageEnabled('antigravity')
+      ? null
+      : providerDisabledUsageSnapshot('antigravity')
+    if (this.state.antigravity !== nextAntigravity) {
+      this.updateState({ ...this.state, antigravity: nextAntigravity })
+    }
   }
 
   setNetworkProxySettingsResolver(resolver: () => NetworkProxySettings): void {
@@ -232,12 +219,27 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
 
   /** Counts a paired client's usage stream so polls run without a focused window; returns its release. */
   addUsageViewer(): () => void {
+    const hadViewer = this.usageViewers > 0
     this.usageViewers += 1
+    if (!hadViewer) {
+      // Queue a follow-up cycle only if connecting this viewer actually re-enabled a provider.
+      const reEnabled = this.reconcileProviderUsage({ triggerRefresh: false })
+      if (
+        reEnabled &&
+        this.isFetching &&
+        this.getActiveWindowRefreshPlan(Date.now()).kind !== 'none'
+      ) {
+        this.fullFetchQueued ??= { force: false }
+      }
+    }
     let released = false
     return () => {
       if (!released) {
         released = true
         this.usageViewers -= 1
+        if (this.usageViewers === 0) {
+          this.reconcileProviderUsage()
+        }
       }
     }
   }
@@ -250,7 +252,7 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     } else {
       this.scheduleDeferredStartupRefresh()
       // Passive terminal usage needs account attribution even without a usage viewer.
-      if (!this.isClaudeOAuthUsageEnabled()) {
+      if (this.isProviderUsageEnabled('claude') && !this.isClaudeOAuthUsageEnabled()) {
         void this.fetchClaudeOnly({ force: true })
       }
     }
@@ -278,12 +280,7 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
     this.pruneInactiveCodexState()
     return {
       ...this.state,
-      disabledTuiAgents: this.disabledTuiAgents,
-      devinQuota: currentDevinQuota(this.devinQuota),
-      antigravityUsage:
-        this.antigravityUsage && matchesAntigravityLogin(this.antigravityUsage)
-          ? this.antigravityUsage
-          : null,
+      ...this.devinQuotaState(),
       // Filesystem-stored cookie presence keeps MiniMax visible across renderer reloads.
       minimaxCookieConfigured,
       minimaxApiKeyConfigured,
@@ -304,16 +301,4 @@ export class RateLimitService extends RateLimitServiceTargetUsageRead {
       antigravityAccounts: []
     }
   }
-}
-
-function currentDevinQuota(reading: DevinQuotaReading | null): DevinQuotaReading | null {
-  if (!reading) {
-    return null
-  }
-  const now = Date.now()
-  const current = (window: DevinQuotaReading['daily']) =>
-    window?.resetsAt != null && window.resetsAt <= now ? null : window
-  const daily = current(reading.daily)
-  const weekly = current(reading.weekly)
-  return daily || weekly ? { ...reading, daily, weekly } : null
 }

@@ -114,14 +114,6 @@ export async function main(
   try {
     // Report invalid commands before runtime lookup can mask them with connection errors.
     validateCommandAndFlags(COMMAND_SPECS, parsed)
-    if (parsed.commandPath[0] === 'antigravity-statusline') {
-      if (parsed.flags.size) {
-        throw new RuntimeClientError('invalid_argument', 'antigravity-statusline takes no flags')
-      }
-      const { reportAntigravityStatusLine } = await import('./accounts/antigravity-statusline.js')
-      await reportAntigravityStatusLine()
-      return
-    }
     configureExecutable?.(parsed.commandPath)
     const commandSpec = findCommandSpec(COMMAND_SPECS, parsed.commandPath)
     // A local client only: the token names a session on this host.

@@ -12,7 +12,7 @@ import { hostShellEnvironment } from '../../runtime/agent-session/environment/st
 import { resolvePathEnvKey } from '../../pty/environment/windows-path-segment-merge'
 import { stripInheritedAgentSessionEnv } from '../../../shared/agent-launch/startup/parent-agent-session-env'
 
-export async function quotaCliLaunch(agent: 'agy' | 'devin') {
+export async function devinQuotaCliLaunch() {
   const raw = await hostShellEnvironment()
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
@@ -24,44 +24,36 @@ export async function quotaCliLaunch(agent: 'agy' | 'devin') {
   const home = homedir()
   const local = env.LOCALAPPDATA || join(home, 'AppData', 'Local')
   const installDirs = [join(home, '.local', 'bin')]
-  if (agent === 'agy') {
-    installDirs.push(join(home, '.gemini', 'bin'))
-  }
   if (process.platform === 'win32') {
-    installDirs.push(
-      agent === 'agy' ? join(local, 'agy', 'bin') : join(local, 'devin', 'cli', 'bin')
-    )
+    installDirs.push(join(local, 'devin', 'cli', 'bin'))
   }
   const pathKey = resolvePathEnvKey(env, process.platform)
   env[pathKey] = [env[pathKey], ...installDirs].filter(Boolean).join(delimiter)
-  // Both Windows installers ship native executables. Never interpret a shell wrapper.
-  const name = process.platform === 'win32' ? `${agent}.exe` : agent
+  // The Windows installer ships a native executable.
+  const name = process.platform === 'win32' ? 'devin.exe' : 'devin'
   const program = await resolveCommandOnLocalPath(name, { env, cwd: '' })
-  return program ? { program, env, home } : null
+  return program ? { program, env } : null
 }
 
 export async function runHiddenQuotaPtyProbe<T>(options: {
-  agent: 'agy' | 'devin'
   program: string
   env: Record<string, string>
   signal: AbortSignal
-  args: (dir: string) => Promise<string[]> | string[]
-  observe: (proc: IPty, dir: string, signal: AbortSignal) => Promise<T | null>
-  afterExit?: () => Promise<void>
+  args: string[]
+  observe: (proc: IPty, signal: AbortSignal) => Promise<T | null>
 }): Promise<T | null> {
   const { spawn } = await import('node-pty')
   ensureNodePtySpawnHelperExecutable()
-  const dir = await mkdtemp(join(tmpdir(), `orca-quota-${options.agent}-`))
+  const dir = await mkdtemp(join(tmpdir(), 'orca-quota-devin-'))
   const lifetime = new AbortController()
   const signal = AbortSignal.any([options.signal, AbortSignal.timeout(12_000), lifetime.signal])
   try {
-    const args = await options.args(dir)
     if (signal.aborted) {
       return null
     }
     const proc = spawnPtyExecutable({
       file: options.program,
-      args,
+      args: options.args,
       env: options.env,
       cwd: dir,
       cols: 120,
@@ -75,14 +67,12 @@ export async function runHiddenQuotaPtyProbe<T>(options: {
       })
     })
     try {
-      return await options.observe(proc, dir, signal)
+      return await options.observe(proc, signal)
     } finally {
       if (!lifetime.signal.aborted) {
         proc.kill()
       }
-      if (await Promise.race([exit, delay(1_500, false, { ref: false })])) {
-        await options.afterExit?.()
-      }
+      await Promise.race([exit, delay(1_500, false, { ref: false })])
     }
   } finally {
     lifetime.abort()

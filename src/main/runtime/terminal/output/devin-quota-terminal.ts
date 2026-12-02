@@ -1,3 +1,4 @@
+import type { RuntimePtyWorktreeRecord } from '../records/runtime-terminal-state-records'
 import type { DevinQuotaReading } from '../../../../shared/agent-usage/rate-limits/rate-limit-types'
 import { recognizeAgentProcess } from '../../../../shared/agent-status/process/agent-process-recognition'
 import type { HeadlessEmulator } from '../../../daemon/emulation/headless-emulator'
@@ -99,5 +100,29 @@ export class DevinQuotaTerminal {
       .finally(() => {
         request.pending = false
       })
+  }
+}
+
+export function observeLiveDevinQuota(
+  pty: RuntimePtyWorktreeRecord,
+  emulator: HeadlessEmulator,
+  chunk: string,
+  observedAt: number,
+  foreground: () => Promise<string | null>,
+  isCurrent: () => boolean,
+  publish: (reading: DevinQuotaReading) => void
+): void {
+  const launch = pty.devinQuotaLaunch
+  if (launch && pty.incarnationId === launch.incarnationId) {
+    launch.observe(emulator, chunk, observedAt, foreground, (reading) => {
+      if (
+        pty.connected &&
+        pty.incarnationId === launch.incarnationId &&
+        pty.devinQuotaLaunch === launch &&
+        isCurrent()
+      ) {
+        publish(reading)
+      }
+    })
   }
 }

@@ -1,4 +1,3 @@
-import { useAppStateValueWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
 import { AgentCliUpdateButton } from '@/components/agent-cli-update/AgentCliUpdateButton'
 
 import { AgentLaunchChoiceEditor } from '@/components/agent/launch-settings/AgentLaunchChoiceEditor'
@@ -40,15 +39,11 @@ import {
   resolveTuiAgentLaunchArgs,
   resolveTuiAgentLaunchEnv
 } from '../../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
-import {
-  isTuiAgentEnabled,
-  pickTuiAgent
-} from '../../../../../../shared/agent-launch/catalog/tui-agent-selection'
+import { isTuiAgentEnabled } from '../../../../../../shared/agent-launch/catalog/tui-agent-selection'
 import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
-import { agentChoiceOpensAsChat } from '@/lib/agent-session/launch/inventory/host-chat-program'
-import { agentLaunchRouteStoreFor } from '@/lib/agent-session/launch/routing/agent-launch-route-input'
 import type { AgentDetectionTarget } from '@/lib/agent-session/launch/inventory/useDetectedAgents'
 import { AgentLaunchDefaultsGroup } from '@/components/settings/agents/launch/AgentLaunchDefaultsGroup'
+import { DefaultAgentSetting } from '@/components/settings/agents/launch/DefaultAgentSetting'
 import { AgentDetectionCatalog } from '@/components/settings/agents/launch/AgentDetectionCatalog'
 import type { AgentCatalogRowProps } from '@/components/settings/agents/launch/AgentCatalogRow'
 import { HostAgentEnvironmentEditor } from '@/components/settings/agents/launch/HostAgentEnvironmentEditor'
@@ -98,18 +93,12 @@ export function AgentLaunchSettingsCatalog({
   }
 }): React.JSX.Element {
   const t = useTranslate()
-  const { detection, installedHere, workspace, chatOnly, installedAgents } =
+  const { detection, installedHere, chatOnly, installedAgents } =
     useInstalledAgentCatalog(detectionTarget)
   const { detectedIds: detected, detectionFailed, isRefreshing, refresh } = detection
   const detectedIds = useMemo(() => (detected ? new Set(detected) : null), [detected])
   const hostAgentsVersion = useHostStructuredAgentsVersion()
   const chosen = settings.defaultTuiAgent
-  // The saved default reads as available where it opens as a chat without its CLI.
-  const defaultOpensAsChat = useAppStateValueWithHostStatuses((appState, statuses) => {
-    const state = agentLaunchRouteStoreFor(appState, statuses)
-    const opensAsChat = chosen && chosen !== 'blank' && detectionTarget.kind !== 'ssh'
-    return opensAsChat ? agentChoiceOpensAsChat(state, chosen, workspace, detected) : false
-  })
   // The chat-or-CLI choice is this computer's, so a paired host's page doesn't offer it.
   const chatAgents = local
     ? recomputeOn([hostAgentsVersion], () => chatProviderAgents(LOCAL_EXECUTION_HOST_ID, undefined))
@@ -124,13 +113,6 @@ export function AgentLaunchSettingsCatalog({
       !chatOnly.has(agent.id) &&
       (detectedIds !== null || chatAgents.includes(agent.id))
   )
-  // The agent new sessions get: the saved default when usable, else Auto's pick.
-  const effectiveDefault =
-    detectedIds === null
-      ? null
-      : pickTuiAgent(chosen, detectedIds, settings.disabledTuiAgents, (agent) =>
-          Boolean(defaultOpensAsChat && agent === chosen)
-        )
   const save = (mutation: AgentLaunchSettingsMutation): void => {
     const scopedMutation =
       mutation.type === 'permissions' && nativeChatPermissionsSupported
@@ -203,8 +185,6 @@ export function AgentLaunchSettingsCatalog({
     defaultEnv: typed ? {} : getTuiAgentDefaultEnv(agent.id),
     isDetected,
     isEnabled: isTuiAgentEnabled(agent.id, settings.disabledTuiAgents),
-    defaultMark: effectiveDefault !== agent.id ? null : chosen === agent.id ? 'chosen' : 'auto',
-    isSavedDefault: chosen === agent.id,
     cmdOverride: settings.agentCmdOverrides[agent.id],
     argsOverride:
       choicesSupported && settings.agentChoices
@@ -244,7 +224,6 @@ export function AgentLaunchSettingsCatalog({
             />
           )
         : undefined,
-    onSetDefault: (isDefault) => save({ type: 'default', agent: isDefault ? agent.id : null }),
     onSetEnabled: (enabled) => save({ type: 'availability', agent: agent.id, enabled }),
     onSaveOverride: async (value) => {
       const changed = value !== (settings.agentCmdOverrides[agent.id] ?? '')
@@ -305,10 +284,15 @@ export function AgentLaunchSettingsCatalog({
   return (
     <>
       <AgentLaunchDefaultsGroup
-        description={t(
-          'settings.agents.hostDefaults',
-          'Defaults for new agents on the selected host.'
-        )}
+        defaultAgent={
+          <DefaultAgentSetting
+            value={chosen}
+            agents={installedAgents}
+            disabledTuiAgents={settings.disabledTuiAgents}
+            catalog={catalog}
+            onChange={(agent) => save({ type: 'default', agent })}
+          />
+        }
         permissions={
           permissionSettings ? (
             <AllAgentsPermissionSetting

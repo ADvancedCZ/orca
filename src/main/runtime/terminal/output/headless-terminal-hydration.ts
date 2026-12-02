@@ -1,3 +1,4 @@
+import { observeLiveDevinQuota } from './devin-quota-terminal'
 import type {
   RuntimeHeadlessTerminal,
   RuntimePtyWorktreeRecord
@@ -6,6 +7,7 @@ import type { AgentStatusIpcPayload } from '../../../../shared/agent-status/cont
 import { splitFreebuffScreenUpdates } from '../../../../shared/agent-status/output/freebuff-screen-status'
 import { OrcaRuntimeWithSerializeMainTerminalBuffer } from './terminal-buffer-operations'
 import { observeFreebuffTerminalStatus } from './freebuff-terminal-status'
+import type { PreScannedHeadlessTerminalChunk } from './pty-chunk-osc-title-prescan'
 import {
   observeCodexCapacityTerminalStatus,
   observeCodexReconnectFailure
@@ -230,6 +232,7 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
     data: string,
     outputSequence: number,
     forwardQueryReplies = false,
+    preScanned?: PreScannedHeadlessTerminalChunk,
     liveObservedAt?: number
   ): void {
     const state = this.getOrCreateHeadlessTerminal(ptyId)
@@ -253,8 +256,17 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
           await state.emulator.write(escapeTail)
         }
       }
-      for (const chunk of splitFreebuffScreenUpdates(data, state.emulator.partialEscapeTailAnsi)) {
-        await state.emulator.write(chunk, { forwardQueryReplies })
+      const chunks = splitFreebuffScreenUpdates(data, state.emulator.partialEscapeTailAnsi)
+      const isWholeChunk = chunks.length === 1 && chunks[0] === data
+      const wholeWriteOpts = isWholeChunk
+        ? {
+            forwardQueryReplies,
+            preScannedEscapeTail: preScanned?.escapeTail,
+            preScannedOscTitle: preScanned?.oscTitle
+          }
+        : { forwardQueryReplies }
+      for (const chunk of chunks) {
+        await state.emulator.write(chunk, wholeWriteOpts)
         const pty = this.ptysById.get(ptyId)
         if (!pty || this.headlessTerminals.get(ptyId) !== state) {
           continue
@@ -268,28 +280,15 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
           this.settleLostAgentSession(ptyId)
         }
         if (!pty.connectionId) {
-          const launch = pty.devinQuotaLaunch
-          if (
-            liveObservedAt !== undefined &&
-            launch &&
-            pty.incarnationId === launch.incarnationId
-          ) {
-            launch.observe(
+          if (liveObservedAt !== undefined && pty.devinQuotaLaunch) {
+            observeLiveDevinQuota(
+              pty,
               state.emulator,
               chunk,
               liveObservedAt,
               async () => (await this.ptyController?.confirmForegroundProcess?.(ptyId)) ?? null,
-              (reading) => {
-                if (
-                  this.ptysById.get(ptyId) === pty &&
-                  pty.connected &&
-                  pty.incarnationId === launch.incarnationId &&
-                  pty.devinQuotaLaunch === launch &&
-                  this.headlessTerminals.get(ptyId) === state
-                ) {
-                  this.accounts.usageRateLimits()?.setDevinQuota(reading)
-                }
-              }
+              () => this.ptysById.get(ptyId) === pty && this.headlessTerminals.get(ptyId) === state,
+              (reading) => this.accounts.usageRateLimits()?.setDevinQuota(reading)
             )
           }
           this.trustDialogStatus.observe(ptyId, state.emulator, chunk)
@@ -301,7 +300,16 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
               pty.launchAgent,
               readStatus,
               outputObservedAt
-            ) ?? observeFreebuffTerminalStatus(state.emulator, chunk, command, pty.launchAgent)
+            ) ??
+            observeFreebuffTerminalStatus(
+              state.emulator,
+              chunk,
+              command,
+              pty.launchAgent,
+              isWholeChunk && preScanned?.oscTitle?.completeInChunk
+                ? preScanned.oscTitle.title
+                : undefined
+            )
           if (payload) {
             pty.lastExplicitAgentStatus = {
               state: payload.state,
