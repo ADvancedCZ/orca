@@ -140,14 +140,11 @@ export async function deleteFolderWorkspaceRow(
       cleanupState = deps.cleanupRemovedFolderWorkspaceState(worktreeId)
     }
     const receipt: { detachedChildWorktreeIds?: string[] } = {}
-    const deleted = store.removeFolderWorkspace(
-      folderWorkspaceId,
-      options.reportDetachedChildren
-        ? (keys) => {
-            receipt.detachedChildWorktreeIds = keys.map(normalizeWorkspaceSessionKeyToWorkspaceId)
-          }
-        : undefined
-    )
+    const deleted = options.reportDetachedChildren
+      ? store.removeFolderWorkspace(folderWorkspaceId, (keys) => {
+          receipt.detachedChildWorktreeIds = keys.map(normalizeWorkspaceSessionKeyToWorkspaceId)
+        })
+      : store.removeFolderWorkspace(folderWorkspaceId)
     if (deleted) {
       deps.notifyReposChanged()
       // The same removal a worktree announces, so its consumers end work held there too.
