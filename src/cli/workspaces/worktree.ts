@@ -290,6 +290,9 @@ export const WORKTREE_HANDLERS: Record<string, CommandHandler> = {
       allowFailedArchiveHook: flags.get('allow-failed-archive-hook') === true
     })
     printHookWarning(result.result, json)
+    if (!json && result.result.lineageWarning) {
+      console.error(`warning: ${result.result.lineageWarning}`)
+    }
     printPreservedBranchWarning(result.result, json)
     printResult(result, json, (value) =>
       // Hosts that predate waiting answer on acceptance.
