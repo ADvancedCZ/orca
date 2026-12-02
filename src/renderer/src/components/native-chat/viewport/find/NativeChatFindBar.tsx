@@ -6,6 +6,7 @@ import { ImeInput } from '@/lib/text-input/ime/ime-text-field'
 import { useTranslate } from '@/i18n/use-translate'
 import type { NativeChatFind } from './use-native-chat-find'
 import { useNativeChatFindMatches } from './use-native-chat-find-matches'
+import { nativeChatFindQuery } from './native-chat-find-query'
 
 export function NativeChatFindBar({
   find,
@@ -41,7 +42,7 @@ export function NativeChatFindBar({
   }, [inputRef, takeOpenFocus])
 
   const status =
-    query && matchCount === 0
+    nativeChatFindQuery(query) && matchCount === 0
       ? t('components.native-chat.find.noResults', 'No results')
       : `${activeIndex + 1}/${matchCount}`
   const previousLabel = t('components.native-chat.find.previousMatch', 'Previous match')
