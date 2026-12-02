@@ -5,8 +5,8 @@ import type {
 import { stripAnsiEscapeSequences } from '../../../../shared/terminal/protocol/escape/ansi-escape-sequences'
 
 const QUOTA_ROW =
-  /^(Daily|Weekly)\s+[■□]+\s+(\d{1,3}(?:\.\d+)?)% (used|remaining)(?:\s*·\s*(resets in [^\r\n]+))?$/i
-const COMMAND = /^❭\s*\/usage$/
+  /^(Daily|Weekly)\s+[\u25a0\u25a1]+\s+(\d{1,3}(?:\.\d+)?)% (used|remaining)(?:\s*\u00b7\s*(resets in [^\r\n]+))?$/i
+const COMMAND = /^\u276d\s*\/usage$/
 
 function resetTimestamp(description: string, now: number): number | null {
   const duration = /^resets in\s+(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m\s*)?(?:(\d+)s)?$/i.exec(

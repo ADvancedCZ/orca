@@ -39,7 +39,7 @@ function readUsageScreen(proc: IPty, signal: AbortSignal): Promise<DevinQuotaRea
           }
           const lines = emulator.getVisibleLines()
           if (!submitted) {
-            if (lines.some((line) => /Ask Devin|^\s*❭\s*$/.test(line))) {
+            if (lines.some((line) => /Ask Devin|^\s*\u276d\s*$/.test(line))) {
               submitted = true
               proc.write('/usage')
               timer = setTimeout(() => {
