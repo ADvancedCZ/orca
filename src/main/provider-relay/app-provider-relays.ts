@@ -31,7 +31,6 @@ export { type KeptProviderRelay, keptProviderRelay } from './provider-relay-laun
 import { providerRelayRoute } from './provider-relay-route'
 import { providerRelayRunGate } from './provider-relay-run-liveness'
 import { refuseUnprovenUnroutedRun } from './provider-relay-unrouted-gate'
-export { refuseUnprovenUnroutedRun } from './provider-relay-unrouted-gate'
 import {
   forgetProviderRelayRunPlacement,
   noteProviderRelayRunPlacement
@@ -39,7 +38,6 @@ import {
 export { installProviderRelayRoute, type ProviderRelayRoute } from './provider-relay-route'
 export {
   installProviderRelayRunGate,
-  providerRelayRunGateInstalled,
   providerRelayRunLiveness,
   unroutedProviderRelayRunLiveness,
   type ProviderRelayRunLiveness,
