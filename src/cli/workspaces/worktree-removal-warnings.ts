@@ -51,7 +51,7 @@ export function printWorktreeRemovalResult(
     result.removed === true && !result.removing && childWorktreeIds?.length
       ? childWorktreeIds
       : undefined
-  printResult(
+  printResult<RuntimeWorktreeRemoveResult & { detachedChildWorktreeIds?: readonly string[] }>(
     detached
       ? { ...response, result: { ...result, detachedChildWorktreeIds: detached } }
       : response,

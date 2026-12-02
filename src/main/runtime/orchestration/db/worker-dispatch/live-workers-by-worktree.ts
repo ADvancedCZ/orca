@@ -37,7 +37,7 @@ export function readLiveWorkerWorktrees(
     const scope = readWorkerTerminalHostScope(
       typeof row.host_scope === 'string' ? row.host_scope : null
     )
-    const workerHost =
+    const workerHost: ExecutionHostId | undefined =
       scope.kind === 'local' || scope.kind === 'absent'
         ? LOCAL_EXECUTION_HOST_ID
         : scope.kind === 'remote' && scope.scope?.kind === 'ssh'

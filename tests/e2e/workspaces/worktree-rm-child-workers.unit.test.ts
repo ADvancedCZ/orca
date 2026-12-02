@@ -4,31 +4,31 @@ import { mkdir, mkdtemp, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { dispatch } from '../../../../../cli/dispatch/dispatch'
-import { RuntimeClient } from '../../../../../cli/runtime/client'
-import { RuntimeClientError } from '../../../../../cli/runtime/connection/types'
-import { removeTree } from '../../../../../shared/file-write/windows-transient-lock-removal'
-import { hostWorktreeTarget } from '../../../../../shared/worktree/host-qualified-identity'
-import { composeWorktreeId } from '../../../../../shared/worktree/id'
+import { dispatch } from '../../../src/cli/dispatch/dispatch'
+import { RuntimeClient } from '../../../src/cli/runtime/client'
+import { RuntimeClientError } from '../../../src/cli/runtime/connection/types'
+import { removeTree } from '../../../src/shared/file-write/windows-transient-lock-removal'
+import { hostWorktreeTarget } from '../../../src/shared/worktree/host-qualified-identity'
+import { composeWorktreeId } from '../../../src/shared/worktree/id'
 import {
   folderWorkspaceKey,
   worktreeWorkspaceKey
-} from '../../../../../shared/workspace/identity/workspace-scope'
+} from '../../../src/shared/workspace/identity/workspace-scope'
 import {
   closeTestStores,
   createStore,
   makeRepo,
   testState
-} from '../../../../persistence/persistence-test-harness'
-import { LocalPtyProvider } from '../../../../providers/local-pty/local-pty-provider'
-import { installRealWorkerThreadChildProcesses } from '../../../../worker-thread-child-process/worker-thread-child-process-real.test-fixtures'
-import { loadWorktreeRemovalRecordsForStore } from '../../../../workspaces/removal/worktree-removal-records-load'
-import { closeWorktreeRemovalRecords } from '../../../../workspaces/removal/worktree-removal-table'
-import { OrcaRuntimeService } from '../../../orca-runtime'
-import { OrchestrationDb } from '../../../orchestration/db/orchestration-db'
-import { RpcDispatcher } from '../../dispatcher'
-import { WORKTREE_METHODS } from './worktree'
-import { FOLDER_WORKSPACE_METHODS } from './folder-workspace'
+} from '../../../src/main/persistence/persistence-test-harness'
+import { LocalPtyProvider } from '../../../src/main/providers/local-pty/local-pty-provider'
+import { installRealWorkerThreadChildProcesses } from '../../../src/main/worker-thread-child-process/worker-thread-child-process-real.test-fixtures'
+import { loadWorktreeRemovalRecordsForStore } from '../../../src/main/workspaces/removal/worktree-removal-records-load'
+import { closeWorktreeRemovalRecords } from '../../../src/main/workspaces/removal/worktree-removal-table'
+import { OrcaRuntimeService } from '../../../src/main/runtime/orca-runtime'
+import { OrchestrationDb } from '../../../src/main/runtime/orchestration/db/orchestration-db'
+import { RpcDispatcher } from '../../../src/main/runtime/rpc/dispatcher'
+import { WORKTREE_METHODS } from '../../../src/main/runtime/rpc/methods/workspaces/worktree'
+import { FOLDER_WORKSPACE_METHODS } from '../../../src/main/runtime/rpc/methods/workspaces/folder-workspace'
 
 installRealWorkerThreadChildProcesses()
 
