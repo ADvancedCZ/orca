@@ -4259,6 +4259,10 @@
       "showLinked_other": "Show {{count}} linked reviews and tasks"
     }
   },
+  "workspaceCreateWarning": {
+    "moreCount_one": "Show {{count}} more",
+    "moreCount_other": "Show {{count}} more"
+  },
   "workspaceSpace": {
     "compact": {
       "linkedAndScannedCount_one": "{{size}} in linked worktrees · {{count}} workspace",
