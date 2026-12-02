@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { UNIT_INCLUDE } from '../../ci/unit-selection/dependency-graph/ci-unit-files.mjs'
 import { TEST_RUNNERS, collects } from '../../ci/unit-selection/check-test-file-runners.mjs'
 import { routeTestFiles, selectImportingTests } from './check-changed-direct-tests.mjs'
-import { planUnitTestRuns } from './check-changed.mjs'
+import { buildTasks, planUnitTestRuns } from './check-changed.mjs'
+import { planChangedChecks } from './check-changed-selection.mjs'
 import { findUnrunFiles } from './run-sub-project-tests.mjs'
 
 const repoRoot = path.resolve(import.meta.dirname, '../../../..')
@@ -135,15 +136,61 @@ describe('planUnitTestRuns', () => {
 })
 
 describe('test wrapper selection', () => {
-  it("runs relay's whole suite when its test wrapper changes, instead of selecting nothing", async () => {
+  const wrapper = 'cloud/dev/scripts/run-relay-tests.mjs'
+  const relayTest = 'cloud/apps/relay/src/authentication/stale-if-error-jwks.test.ts'
+  const plan = (files) =>
+    planChangedChecks(files, {
+      scriptsDir: path.join(repoRoot, 'config/scripts'),
+      listDirectory: () => [],
+      readVersions: () => [null, null]
+    })
+
+  it("runs relay's whole suite and still verifies a relay test selected with the wrapper", async () => {
     const runs = await planUnitTestRuns(
       repoRoot,
-      { unitTests: { related: ['cloud/dev/scripts/run-relay-tests.mjs'], colocated: [] } },
+      { unitTests: { related: [wrapper, relayTest], colocated: [] } },
       false
     )
     expect(runs.failures).toEqual([])
     expect(runs.rootFiles).toEqual([])
-    expect(runs.projects).toEqual([{ dir: 'cloud/apps/relay', files: [], exclusive: true }])
+    expect(runs.projects).toEqual([
+      {
+        dir: 'cloud/apps/relay',
+        files: ['src/authentication/stale-if-error-jwks.test.ts'],
+        wholeSuite: true,
+        exclusive: true
+      }
+    ])
+    const [task] = buildTasks(
+      repoRoot,
+      { typecheckProjects: [], staticAnalysis: false, checks: [] },
+      { files: [], mergeBase: 'base', maxWorkers: null, bun: () => 'bun', unitRuns: runs }
+    )
+    expect(task.groups.flat().map((entry) => entry.args.slice(1))).toEqual([
+      [
+        'cloud/apps/relay',
+        '--maxWorkers=2',
+        '--whole-suite',
+        'src/authentication/stale-if-error-jwks.test.ts'
+      ]
+    ])
+  })
+
+  it('lets a Cloud-only wrapper change past the desktop test gate to select its suite', async () => {
+    const runs = await planUnitTestRuns(repoRoot, plan([wrapper]), false)
+    expect(runs.failures).toEqual([])
+    expect(runs.projects).toEqual([
+      { dir: 'cloud/apps/relay', files: [], wholeSuite: true, exclusive: true }
+    ])
+  })
+
+  it('still skips local unit tests for a mobile-only diff', async () => {
+    const mobile = plan([
+      'mobile/src/accounts/usage/usage-selectors.ts',
+      'mobile/src/accounts/usage/usage-selectors.test.ts'
+    ])
+    expect(mobile.unitTests).toEqual({ related: [], colocated: [], wrappers: [] })
+    expect(await planUnitTestRuns(repoRoot, mobile, false)).toBeNull()
   })
 })
 

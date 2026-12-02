@@ -18,6 +18,8 @@ const PACKAGES = [{ name: '@orca/process-host', dir: 'src/packages/process-host'
 // Outputs and build scratch space, not inputs.
 const NON_INPUTS = new Set(['dist', 'node_modules', '.dist-build.lock'])
 const COMPILER_PACKAGES = ['typescript', 'tsx', '@types/node']
+// Imported by the package build scripts from outside their package, so not in listFiles.
+const SHARED_BUILD_SCRIPTS = ['dist-publication.mjs']
 
 function listFiles(directory, base = directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -31,13 +33,19 @@ function listFiles(directory, base = directory) {
   })
 }
 
-/** Sources, manifest, build script, and the exact installed compiler and Node types. */
+/** Sources, manifest, build scripts, and the exact installed compiler and Node types. */
 export function hashPackageInputs(packageDir) {
   const hash = createHash('sha256')
   for (const file of listFiles(packageDir).sort()) {
     hash
       .update(`${file}\0`)
       .update(readFileSync(join(packageDir, file)))
+      .update('\0')
+  }
+  for (const name of SHARED_BUILD_SCRIPTS) {
+    hash
+      .update(`${name}\0`)
+      .update(readFileSync(join(import.meta.dirname, name)))
       .update('\0')
   }
   const require = createRequire(join(packageDir, 'package.json'))

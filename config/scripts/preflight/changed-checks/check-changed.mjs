@@ -20,6 +20,7 @@ import {
   wrapperPattern
 } from './check-changed-direct-tests.mjs'
 import { planChangedChecks } from './check-changed-selection.mjs'
+import { WHOLE_SUITE_FLAG, buildsDuringTests } from './run-sub-project-tests.mjs'
 import { resolveOxcCliInvocation } from '../../tool-invocation/oxc-cli-invocation.mjs'
 import { resolvePnpmCliInvocation } from '../../tool-invocation/pnpm-cli-invocation.mjs'
 import {
@@ -35,8 +36,13 @@ const DEFAULT_STEP_TIMEOUT_MINUTES = 30
 // Windows caps a command line near 32K characters; past this, lint the whole tree instead.
 const MAX_PATH_ARGUMENT_CHARS = 24_000
 // Sub-project files pass through cmd.exe on Windows (pnpm's shim and its script shell), which caps a
-// line at 8,191 characters; the rest leaves room for the script text, pnpm flags and report path.
+// line at 8,191 characters. Measured escaped (cmdEscapedLength); the rest leaves room for cmd, the
+// pnpm path, the script text, pnpm and Vitest flags and the report path.
 const MAX_SHELL_PATH_ARGUMENT_CHARS = 6_000
+// Worst case per character over every quoting layer a path can cross: our cmd-shim quoting (`%` ->
+// `"^%"`), pnpm's script-shell quoting (`"` -> `\"`, backslashes doubled before a quote), and cmd
+// caret escaping applied twice for .cmd shims (`&` -> `^^^&`, `"` -> `\^^^"`).
+const CMD_CARET_ESCAPED = /[\s"%!^&|<>()[\]`;,=*?]/
 // Concurrent agents each run this gate; automatic Vitest sizing per run overloaded shared hosts.
 const DEFAULT_VITEST_MAX_WORKERS = '2'
 const LINTABLE = /\.[cm]?[jt]sx?$/
@@ -107,19 +113,32 @@ function resolveMergeBase(root, requested) {
 }
 
 // Quoted and space-separated, as Windows command lines carry them.
-export function commandLineLength(files) {
+function commandLineLength(files) {
   return files.reduce((total, file) => total + file.length + 3, 0)
+}
+
+/** Upper bound on the characters `files` take on a cmd.exe line after every escaping layer. */
+export function cmdEscapedLength(files) {
+  let total = 0
+  for (const file of files) {
+    // Separator, and the opening and closing quotes, each caret-escaped twice.
+    total += 9
+    for (const char of file) {
+      total += char === '"' ? 6 : CMD_CARET_ESCAPED.test(char) ? 4 : char === '\\' ? 2 : 1
+    }
+  }
+  return total
 }
 
 function fitsCommandLine(files) {
   return commandLineLength(files) <= MAX_PATH_ARGUMENT_CHARS
 }
 
-function chunkForCommandLine(files, limit = MAX_PATH_ARGUMENT_CHARS) {
+function chunkForCommandLine(files, limit = MAX_PATH_ARGUMENT_CHARS, measure = commandLineLength) {
   const chunks = [[]]
   let length = 0
   for (const file of files) {
-    const added = commandLineLength([file])
+    const added = measure([file])
     if (length + added > limit && chunks.at(-1).length > 0) {
       chunks.push([])
       length = 0
@@ -132,12 +151,14 @@ function chunkForCommandLine(files, limit = MAX_PATH_ARGUMENT_CHARS) {
 
 // Changed tests plus tests that import a changed module; transitive fan-out stays with CI.
 // `wrapped`: sub-projects whose `test` script runs a changed file (a test wrapper, like relay's
-// run-relay-tests.mjs), which no test imports; one grep walks the index for both.
+// run-relay-tests.mjs), which no test imports; one grep walks the index for both. `wrappers` are
+// changed files checked only as test wrappers (see planChangedChecks).
 // `tests` is null when git grep fails; `excludeGlobs` narrows the scan (--related skips root tests).
-function selectDirectTests(root, related, excludeGlobs = []) {
+function selectDirectTests(root, related, wrappers, excludeGlobs = []) {
   const direct = new Set(related.filter(isUnitTestFile))
   const sources = related.filter((file) => !isUnitTestFile(file))
-  if (sources.length === 0) {
+  const wrapperSources = [...sources, ...wrappers]
+  if (wrapperSources.length === 0) {
     return { tests: [...direct], wrapped: [], error: null }
   }
   const grep = spawnSync(
@@ -147,10 +168,9 @@ function selectDirectTests(root, related, excludeGlobs = []) {
       '-l',
       '-z',
       '-E',
+      ...(sources.length > 0 ? ['-e', importerPattern(sources)] : []),
       '-e',
-      importerPattern(sources),
-      '-e',
-      wrapperPattern(sources),
+      wrapperPattern(wrapperSources),
       '--',
       '*.test.ts',
       '*.test.tsx',
@@ -181,6 +201,7 @@ function selectDirectTests(root, related, excludeGlobs = []) {
   for (const file of selectImportingTests(sources, candidates)) {
     direct.add(file)
   }
+  const wrapperSet = new Set(wrapperSources)
   const wrapped = matches
     .filter(isManifest)
     .map((manifest) => path.posix.dirname(manifest))
@@ -188,23 +209,9 @@ function selectDirectTests(root, related, excludeGlobs = []) {
       const { scripts = {} } = JSON.parse(
         readFileSync(path.join(root, dir, 'package.json'), 'utf8')
       )
-      return testScriptEntries(dir, scripts.test ?? '').some((entry) => sources.includes(entry))
+      return testScriptEntries(dir, scripts.test ?? '').some((entry) => wrapperSet.has(entry))
     })
   return { tests: [...direct], wrapped, error: null }
-}
-
-// Why: a test lifecycle that builds (a pre/post hook, or `pnpm build && vitest run` inline) rewrites
-// outputs in place; cloud packages clean their dist first, and other sub-projects' tests read those
-// outputs. Such a sub-project runs alone after the parallel checks; an unreadable manifest counts.
-function buildsDuringTests(root, packageDir) {
-  try {
-    const { scripts = {} } = JSON.parse(
-      readFileSync(path.join(root, packageDir, 'package.json'), 'utf8')
-    )
-    return Boolean(scripts.pretest || scripts.posttest || /\bbuild\b/.test(scripts.test ?? ''))
-  } catch {
-    return true
-  }
 }
 
 // Lazy imports: vitest/config, and the TypeScript-backed runner inventory only for tests outside
@@ -212,13 +219,16 @@ function buildsDuringTests(root, packageDir) {
 export async function planUnitTestRuns(root, plan, transitive) {
   const related = plan.unitTests.related.filter((file) => existsSync(path.join(root, file)))
   const colocated = plan.unitTests.colocated.filter((file) => existsSync(path.join(root, file)))
-  if (related.length + colocated.length === 0) {
+  const wrappers = (plan.unitTests.wrappers ?? []).filter((file) =>
+    existsSync(path.join(root, file))
+  )
+  if (related.length + colocated.length + wrappers.length === 0) {
     return null
   }
   const { UNIT_INCLUDE } =
     await import('../../ci/unit-selection/dependency-graph/ci-unit-files.mjs')
   // --related leaves root tests to Vitest's graph, which never reaches sub-project tests.
-  const selection = selectDirectTests(root, related, transitive ? UNIT_INCLUDE : [])
+  const selection = selectDirectTests(root, related, wrappers, transitive ? UNIT_INCLUDE : [])
   const useRelated = (transitive || selection.tests === null) && related.length > 0
   const candidates = [
     ...new Set([...(selection.tests ?? related.filter(isUnitTestFile)), ...colocated])
@@ -250,12 +260,18 @@ export async function planUnitTestRuns(root, plan, transitive) {
       ].join('\n')
     )
   }
-  // An empty file list runs the sub-project's whole suite.
+  // A changed wrapper runs the whole suite; files selected there are still verified as run.
   const projects = [
-    ...routed.projects.filter((project) => !selection.wrapped.includes(project.dir)),
+    ...routed.projects
+      .filter((project) => !selection.wrapped.includes(project.dir))
+      .map((project) => ({ ...project, wholeSuite: false })),
     ...selection.wrapped
       .filter((dir) => runnerDirs.includes(dir))
-      .map((dir) => ({ dir, files: [] }))
+      .map((dir) => ({
+        dir,
+        files: routed.projects.find((project) => project.dir === dir)?.files ?? [],
+        wholeSuite: true
+      }))
   ]
   if (routed.unowned.length > 0) {
     failures.push(
@@ -365,21 +381,39 @@ export function buildTasks(root, plan, { files, mergeBase, maxWorkers, bun, unit
               .map((chunk) => vitest(['run', ...chunk], 'root vitest'))
           ]
         : []
-    const projectGroups = (selected) =>
-      selected.flatMap((project) =>
-        chunkForCommandLine(project.files, MAX_SHELL_PATH_ARGUMENT_CHARS).map((chunk) => [
-          step(
-            node,
-            [
-              'config/scripts/preflight/changed-checks/run-sub-project-tests.mjs',
-              project.dir,
-              workers,
-              ...chunk
-            ],
-            `${project.dir} tests`
-          )
-        ])
+    const subProjectStep = (project, files) =>
+      step(
+        node,
+        [
+          'config/scripts/preflight/changed-checks/run-sub-project-tests.mjs',
+          project.dir,
+          workers,
+          ...files
+        ],
+        `${project.dir} tests`
       )
+    // A whole-suite run is one step: its files are only verified, so they never reach cmd.exe.
+    const projectGroups = (selected) =>
+      selected.flatMap((project) => {
+        if (!project.wholeSuite) {
+          return chunkForCommandLine(
+            project.files,
+            MAX_SHELL_PATH_ARGUMENT_CHARS,
+            cmdEscapedLength
+          ).map((chunk) => [subProjectStep(project, chunk)])
+        }
+        if (cmdEscapedLength(project.files) > MAX_PATH_ARGUMENT_CHARS) {
+          return [
+            [
+              {
+                failure: `${project.dir}'s test wrapper changed, but its ${project.files.length} selected tests are too many to verify on one command line; run its suite directly.`,
+                label: 'test selection'
+              }
+            ]
+          ]
+        }
+        return [[subProjectStep(project, [WHOLE_SUITE_FLAG, ...project.files])]]
+      })
     const shared = projects.filter((project) => !project.exclusive)
     const exclusive = projects.filter((project) => project.exclusive)
     const groups = [
@@ -520,7 +554,10 @@ export async function main(root, argv) {
   }
   if (
     plan.typecheckProjects.length > 0 ||
-    plan.unitTests.related.length + plan.unitTests.colocated.length > 0
+    plan.unitTests.related.length +
+      plan.unitTests.colocated.length +
+      plan.unitTests.wrappers.length >
+      0
   ) {
     buildWorkspacePackages(root, env)
   }

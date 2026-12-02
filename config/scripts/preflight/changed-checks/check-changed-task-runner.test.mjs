@@ -1,12 +1,18 @@
+import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import {
+  buildWindowsCmdShimCommandLine,
+  quoteWindowsCmdArgument
+} from '@orca/process-host/windows-command-line'
 import { describe, expect, it } from 'vitest'
-import { buildTasks, commandLineLength } from './check-changed.mjs'
+import { buildTasks, cmdEscapedLength } from './check-changed.mjs'
 import {
   excerptOutput,
   formatTaskFailure,
   runScheduled,
   runTask
 } from './check-changed-task-runner.mjs'
+import { pnpmTestArgs } from './run-sub-project-tests.mjs'
 
 const repoRoot = path.resolve(import.meta.dirname, '../../../..')
 const lines = (prefix, count) => Array.from({ length: count }, (_, index) => `${prefix} ${index}`)
@@ -141,23 +147,52 @@ describe('buildTasks unit tests', () => {
     expect(result.skipped).toEqual([])
   })
 
-  it('keeps each sub-project chunk inside the 8,191-character cmd.exe line', () => {
+  it('keeps every escaped sub-project chunk inside the 8,191-character cmd.exe line', () => {
+    // Every character cmd.exe or argv quoting expands, in paths of mixed density.
     const files = Array.from(
-      { length: 300 },
-      (_, index) => `src/feature-${index}/behaviour.test.ts`
+      { length: 400 },
+      (_, index) =>
+        [
+          `src/100% done %PATH% ${index}/a&b (c) ^x! "quoted" back\\slash\\/edge.test.ts`,
+          `src/%%%%%%%%${index}%%%%%%%%/""""""""\\\\"".test.ts`,
+          `src/plain-${index}/behaviour.test.ts`
+        ][index % 3]
     )
     const [task] = unitTasks({
       ...unitRuns,
       rootFiles: [],
-      projects: [{ dir: 'cloud/apps/relay', files, exclusive: true }],
+      projects: [{ dir: 'cloud/apps/relay', files, wholeSuite: false, exclusive: true }],
       failures: []
     })
     const chunks = task.groups.flat().map((entry) => entry.args.slice(3))
     expect(chunks.length).toBeGreaterThan(1)
     expect(chunks.flat()).toEqual(files)
+    const comSpec = 'C:\\Windows\\System32\\cmd.exe'
+    const pnpm = 'C:\\Users\\Build Agent (CI)\\AppData\\Roaming\\npm\\pnpm.cmd'
+    const report =
+      'C:\\Users\\Build Agent (CI)\\AppData\\Local\\Temp\\orca-check-changed-tests-AbC123\\results.json'
     for (const chunk of chunks) {
-      // 2,000 left for cmd, pnpm and the script text, Vitest flags and the report path.
-      expect(commandLineLength(chunk) + 2_000).toBeLessThanOrEqual(8_191)
+      for (const file of chunk) {
+        expect(cmdEscapedLength([file])).toBeGreaterThanOrEqual(
+          quoteWindowsCmdArgument(file).length + 1
+        )
+      }
+      // The line run-sub-project-tests hands cmd.exe for pnpm's shim.
+      const line = `${comSpec} ${buildWindowsCmdShimCommandLine(pnpm, pnpmTestArgs('cloud/apps/relay', chunk, '--maxWorkers=2', report))}`
+      expect(line.length).toBeLessThanOrEqual(8_191)
+      // pnpm's script shell: relay's script text, then every argument at its worst-case escaping.
+      const script = JSON.parse(
+        readFileSync(path.join(repoRoot, 'cloud/apps/relay/package.json'), 'utf8')
+      ).scripts.test
+      const flags = [
+        '--maxWorkers=2',
+        '--reporter=default',
+        '--reporter=json',
+        `--outputFile=${report}`
+      ]
+      expect(
+        `cmd.exe /d /s /c "${script}"`.length + cmdEscapedLength([...chunk, ...flags])
+      ).toBeLessThanOrEqual(8_191)
     }
   })
 

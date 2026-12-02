@@ -22,6 +22,7 @@ const FULL_SUITE_TRIGGER =
 // Only module-graph files can make Vitest's `related` selection meaningful.
 const IMPORTABLE = /\.(?:[cm]?[jt]sx?|json|css|scss|svg|html|wasm|ya?ml|txt|sql)$/
 const UNIT_TEST_FILE = /\.test\.[cm]?[jt]sx?$/
+const SCRIPT_FILE = /\.[cm]?[jt]sx?$/
 const COLOCATED_TEST_STEMS = new Map([
   // The collector's rules live beside it; their fixture suite is the collector's.
   [
@@ -506,6 +507,15 @@ export function splitUnitTestInputs(files, listDirectory = () => []) {
   return { related, colocated: [...colocated].sort() }
 }
 
+// Paths CI's desktop gate drops that can still be a sub-project's test wrapper (relay's
+// run-relay-tests.mjs), checked only as such. Mobile-only diffs keep skipping local tests by
+// decision, and Cloud sources stay with Cloud CI; only a changed wrapper selects its suite.
+export function gatedTestWrapperCandidates(files) {
+  return files.filter(
+    (file) => file.startsWith('cloud/') && SCRIPT_FILE.test(file) && !UNIT_TEST_FILE.test(file)
+  )
+}
+
 /** Decides which checks a set of changed paths needs; CI's classifier gates the expensive jobs. */
 export function planChangedChecks(files, { scriptsDir, listDirectory, readVersions }) {
   const jobs = classifyPrJobs(files)
@@ -517,8 +527,8 @@ export function planChangedChecks(files, { scriptsDir, listDirectory, readVersio
     staticAnalysis: jobs.static_analysis,
     typecheckProjects: jobs.typecheck ? selectTypecheckProjects(files) : [],
     unitTests: jobs.test
-      ? splitUnitTestInputs(files, listDirectory)
-      : { related: [], colocated: [] },
+      ? { ...splitUnitTestInputs(files, listDirectory), wrappers: [] }
+      : { related: [], colocated: [], wrappers: gatedTestWrapperCandidates(files) },
     checks: jobs.static_analysis
       ? checks.filter((check) => selectAll || isSelected(check, files, { readVersions }))
       : []

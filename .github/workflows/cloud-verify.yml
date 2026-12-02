@@ -6,6 +6,8 @@ on:
     paths:
       - cloud/**
       - src/packages/process-host/**
+      - config/scripts/workspace-package-build/cross-process-directory-lock.mjs
+      - config/scripts/workspace-package-build/dist-publication.mjs
       - .github/workflows/cloud-*.yml
       - .github/actions/cloud-sql-rollout-lease/**
       - .github/actions/setup-pnpm/**
@@ -14,6 +16,8 @@ on:
     paths:
       - cloud/**
       - src/packages/process-host/**
+      - config/scripts/workspace-package-build/cross-process-directory-lock.mjs
+      - config/scripts/workspace-package-build/dist-publication.mjs
       - .github/workflows/cloud-*.yml
       - .github/actions/cloud-sql-rollout-lease/**
       - .github/actions/setup-pnpm/**

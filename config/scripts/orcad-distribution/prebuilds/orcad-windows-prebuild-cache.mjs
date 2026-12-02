@@ -42,6 +42,7 @@ export const WINDOWS_PREBUILD_CACHE_INPUTS = [
   'src/packages/process-host/.gitignore',
   'src/packages/process-host/package.json',
   'src/packages/process-host/scripts/build-dist.mjs',
+  'config/scripts/workspace-package-build/dist-publication.mjs',
   'src/packages/process-host/tsconfig.json',
   'src/packages/process-host/src/run-process.ts',
   'src/packages/process-host/src/run-process-sync.ts',

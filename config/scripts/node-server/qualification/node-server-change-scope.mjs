@@ -44,6 +44,7 @@ const ALWAYS_FILES = new Set([
   // The source graph sees process-host source, not the build that emits the dist servers load.
   'src/packages/process-host/.gitignore',
   'src/packages/process-host/scripts/build-dist.mjs',
+  'config/scripts/workspace-package-build/dist-publication.mjs',
   'src/packages/process-host/tsconfig.json'
 ])
 const ALWAYS_PREFIXES = [
