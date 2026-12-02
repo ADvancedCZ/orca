@@ -233,7 +233,6 @@ export type RemoveWorktreeResult = {
   nestedPreservedBranches?: (PreservedWorktreeBranch & { worktreeId: string })[]
   /** Present only when an explicit waiver allowed removal despite an archive-hook failure (#19334). */
   archiveHookOverride?: ArchiveHookOverride
-  lineageWarning?: string
   /** Legacy clients receive acceptance before deletion finishes; capable clients wait for completion. */
   removing?: true
 }

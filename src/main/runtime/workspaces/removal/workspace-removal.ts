@@ -20,7 +20,6 @@ import {
   isWslMoveSourceHost
 } from '../../../persistence/moving-wsl-projects/quiescence/wsl-move-scope-guard'
 import { worktreeHostIdentity } from '../../../persistence/worktree-meta-host-identity'
-import { checkDescendantWorkers } from './worktree-descendant-worker-removal'
 
 export abstract class OrcaRuntimeWithRemoveManagedWorktree extends RuntimeWorkspaceMetadata {
   abstract removeWorktreeMetadataAndHistory(
@@ -81,14 +80,11 @@ export abstract class OrcaRuntimeWithRemoveManagedWorktree extends RuntimeWorksp
     if (isWslMoveSourceHost(fenceHostId)) {
       assertWslMoveWorkspaceWritable(store, removalTarget.id)
     }
-    const lineageResult = checkDescendantWorkers(this, removalTarget.id, fenceHostId, options)
     // Why: a retry or a second client asking while Git still deletes joins that removal.
     const pending = this.joinPendingWorktreeRemoval(removalTarget.id, options)
     if (pending) {
       await mods.waitForWorktreeRemovalAcceptance(removalTarget.id, cleanupHostId)
-      return options.waitForBackgroundRemoval
-        ? { ...(await pending), ...lineageResult }
-        : { removing: true, ...lineageResult }
+      return options.waitForBackgroundRemoval ? await pending : { removing: true }
     }
     // Identity read now: the purge drops the row before listeners hear `removed`.
     const removed = {
@@ -283,7 +279,7 @@ export abstract class OrcaRuntimeWithRemoveManagedWorktree extends RuntimeWorksp
           publish: () => this.publishWorktreeRemovalChange(repo!.id)
         })
       })
-    })().then((result) => ({ ...result, ...lineageResult }))
+    })()
     this.removeManagedWorktreeInFlight.track(cleanupScopeKey, optionsKey, removal)
     try {
       const accepted = await removal
