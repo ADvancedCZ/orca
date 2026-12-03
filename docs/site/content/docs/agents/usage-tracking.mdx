@@ -39,7 +39,9 @@ The status bar always reflects the _active_ account. Other configured accounts a
 
 ## Usage roster
 
-Click the usage segment in the status bar to open the **Usage** popover. It lists every tracked provider (icon · name · plan · soonest reset · per-window bars), sorted so the tightest limit is first. Use the header refresh control to fetch usage again.
+Open **Usage** in the status bar to see the enabled agents installed on the selected host, including agents with no quota reading. The collapsed status bar follows your visibility settings. Opening the panel refreshes usage. The refresh button also checks which agents are installed.
+
+For Devin, Orca reads the selected account's daily and weekly limits from the CLI's `/usage` screen. You can also run `/usage` in an active Devin terminal to update the panel.
 
 - **Detailed** — full bars, labels, and percentages for every window
 - **Compact** — only the tightest window per provider

@@ -240,6 +240,7 @@ export function createPtyWriteInput(deps: {
         ptyOwnership.get(args.id) === LOCAL_EXECUTION_HOST_ID
       ) {
         runtime?.observeClaudeTerminalEvidence?.(args.id, { kind: 'input', data: args.data })
+        runtime?.noteDevinQuotaInput?.(args.id, args.data)
       }
       return accepted
     }

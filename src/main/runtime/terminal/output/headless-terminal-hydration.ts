@@ -1,3 +1,4 @@
+import { observeLiveDevinQuota } from './devin-quota-terminal'
 import type {
   RuntimeHeadlessTerminal,
   RuntimePtyWorktreeRecord
@@ -231,7 +232,8 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
     data: string,
     outputSequence: number,
     forwardQueryReplies = false,
-    preScanned?: PreScannedHeadlessTerminalChunk
+    preScanned?: PreScannedHeadlessTerminalChunk,
+    liveObservedAt?: number
   ): void {
     const state = this.getOrCreateHeadlessTerminal(ptyId)
     const outputObservedAt = Date.now()
@@ -278,6 +280,17 @@ export abstract class OrcaRuntimeWithMaybeHydrateHeadlessFromRenderer extends Or
           this.settleLostAgentSession(ptyId)
         }
         if (!pty.connectionId) {
+          if (liveObservedAt !== undefined && pty.devinQuotaLaunch) {
+            observeLiveDevinQuota(
+              pty,
+              state.emulator,
+              chunk,
+              liveObservedAt,
+              async () => (await this.ptyController?.confirmForegroundProcess?.(ptyId)) ?? null,
+              () => this.ptysById.get(ptyId) === pty && this.headlessTerminals.get(ptyId) === state,
+              (reading) => this.accounts.usageRateLimits()?.setDevinQuota(reading)
+            )
+          }
           this.trustDialogStatus.observe(ptyId, state.emulator, chunk)
           const payload =
             observeCodexCapacityTerminalStatus(

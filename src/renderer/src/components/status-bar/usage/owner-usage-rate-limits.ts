@@ -262,6 +262,7 @@ export function resolveOwnerUsageRateLimits(
   }
   return {
     ...base,
+    devinQuota: null,
     ...mapProviders((key) => {
       const provider = base[key]
       // Preserve absent slots, but end loading for real fetching slots when contact is lost.

@@ -8,7 +8,7 @@ import type { Store, PtyBindingSourceExpectation } from '../../../persistence/lo
 import type { OrcaRuntimeService } from '../../../runtime/orca-runtime'
 import type { PtyRegistrationClaim } from '../../../runtime/terminal/records/runtime-terminal-state-records'
 import { markNativeWindowsConptyPty } from '../../../runtime/terminal/output/terminal-model-query-authority'
-import type { IPtyProvider } from '../../../providers/pty/provider-contract'
+import type { IPtyProvider, PtySpawnOptions } from '../../../providers/pty/provider-contract'
 import type { PtySpawnResult } from '../../../providers/pty/spawn-result'
 import type { CodexPaneHomeRoute } from '../../../codex/configuration/homes/codex-pane-account-registry-types'
 import type { CodexAccountSelectionTarget } from '../../../../shared/agent-accounts/codex/codex-selection-lane'
@@ -37,6 +37,7 @@ import { savePtySpawnPaneBinding, type PtySpawnPaneBinding } from './spawn-commi
 import { publishCommittedPtySpawn, type PtySpawnPaneKeyAliases } from './spawn-commit-publication'
 
 export type PtySpawnCommitState = {
+  spawnOptions?: Pick<PtySpawnOptions, 'env' | 'envToDelete'>
   deps: {
     runtime?: OrcaRuntimeService
     getSettings?: () => GlobalSettings | undefined

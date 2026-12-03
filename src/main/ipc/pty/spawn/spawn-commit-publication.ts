@@ -25,6 +25,10 @@ import { seedResumeLaunchIdentityFromSpawn } from '../pane/resume-launch-identit
 import { recordAgentStartTelemetry } from '../pane/spawn-telemetry'
 import type { PtySpawnOutcome } from './spawn-outcome'
 import type { PtySpawnCommitInput, PtySpawnCommitState } from './spawn-commit-assembly'
+import {
+  devinQuotaLaunchAccount,
+  localDevinQuotaAccounts
+} from '../../../devin/devin-quota-launch-account'
 
 /** Window migration inputs: legacy and reminted spawn keys alias the pane's proven key. */
 export type PtySpawnPaneKeyAliases = {
@@ -38,6 +42,21 @@ export function publishCommittedPtySpawn(input: PtySpawnCommitInput): PtySpawnOu
   const { state } = input
   const { deps, args, result } = state
   const runtime = deps.runtime
+  if (
+    !args.connectionId &&
+    !result.isReattach &&
+    !state.stablePaneOwner &&
+    result.incarnationId &&
+    (args.launchAgent === 'devin' || input.registration.launchedAgent === 'devin')
+  ) {
+    const account =
+      state.isDaemonHostSpawn && state.spawnOptions?.env
+        ? devinQuotaLaunchAccount(state.spawnOptions.env, state.spawnOptions.envToDelete)
+        : localDevinQuotaAccounts.get(result)
+    if (account !== undefined) {
+      runtime?.noteDevinQuotaLaunch?.(result.id, result.incarnationId, account)
+    }
+  }
   runtime?.noteTerminalSpawnCommit?.(
     { ...result, spawnRequestedAt: state.spawnRequestedAt },
     input.expectedSourceBinding

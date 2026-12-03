@@ -6345,6 +6345,12 @@
             "gotIt": "知道了"
           },
           "UsageRosterPanel": {
+            "enabledAgents": "已啟用的代理",
+            "noEnabledAgents": "尚未啟用任何代理",
+            "resetDate": "重設時間 {{time}}",
+            "dailyLimit": "每日額度",
+            "weeklyLimit": "每週額度",
+            "devinEmpty": "請登入 Devin CLI，然後重新整理用量以查看帳戶配額。",
             "wslUsageNotShown": "尚未顯示 WSL 用量",
             "title": "用量",
             "openDetails": "開啟用量詳細資訊",

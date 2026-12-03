@@ -57,7 +57,8 @@ export function StatusBarUsageArea({
     isRefreshing,
     ownerUsage,
     remoteOwner,
-    rosterProviders,
+    roster,
+    hasUsageRoster,
     setStatusBarUsageMode,
     showEmptyUsageCta,
     statusBarUsageMode,
@@ -65,6 +66,7 @@ export function StatusBarUsageArea({
     usageMenuOpen,
     usagePercentageDisplay
   } = controller
+  const rosterProviders = roster.chips
   const levelMode = (level: number) =>
     USAGE_ROW_LEVELS[level]?.tightestOnly ? 'compact' : statusBarUsageMode
   const chipFacts: UsageChipFacts[] = rosterProviders.map((p) => ({
@@ -101,7 +103,7 @@ export function StatusBarUsageArea({
       data-usage-area=""
       className={cn(
         'relative flex flex-1 items-center overflow-clip [overflow-clip-margin:3px] text-[11px]',
-        hasVisibleUsageMeters ? 'min-w-16' : 'min-w-0'
+        hasUsageRoster ? 'min-w-16' : 'min-w-0'
       )}
     >
       <div data-usage-row="" className="flex shrink-0 items-center gap-3">
@@ -109,7 +111,7 @@ export function StatusBarUsageArea({
           showEmptyUsageCta ? (
             <StatusBarUsageEmptyCta remoteOwner={remoteOwner} />
           ) : null
-        ) : hasVisibleUsageMeters ? (
+        ) : hasUsageRoster ? (
           <StatusBarUsageChangeNotices hasVisibleUsageMeters={hasVisibleUsageMeters}>
             <DropdownMenu
               open={usageMenuOpen}
@@ -136,6 +138,9 @@ export function StatusBarUsageArea({
                   {showUnitLabel ? (
                     <UsageUnitLabel display={usagePercentageDisplay} compact={compactBar} />
                   ) : null}
+                  {!hasVisibleUsageMeters
+                    ? t('auto.components.status.bar.UsageRosterPanel.title', 'Usage')
+                    : null}
                   {shownProviders.map((p) => (
                     <ClippedRowProviderSegment
                       key={p.provider}
@@ -176,7 +181,12 @@ export function StatusBarUsageArea({
                     remoteOwner.environmentId !== null ||
                     remoteOwner.wslDistro !== undefined
                   }
-                  providers={rosterProviders}
+                  providers={roster.panelProviders}
+                  agentLabels={roster.agentLabels}
+                  otherAgents={roster.otherAgents}
+                  devinQuota={ownerUsage.rateLimits.devinQuota}
+                  ownerUnreachable={ownerUsage.remoteUnreachable}
+                  hasOwnerRoster={roster.hasOwnerRoster}
                   display={usagePercentageDisplay}
                   statusBarUsageMode={statusBarUsageMode}
                   onStatusBarUsageModeChange={setStatusBarUsageMode}

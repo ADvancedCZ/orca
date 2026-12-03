@@ -18,6 +18,7 @@ import { HOST_SYSTEM_DEFAULT_USAGE_IDS } from '../../../shared/agent-accounts/ho
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
 import { getStructuredAgentSessionHost } from '../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { AGY_HOST_SELECTION } from '../../antigravity/agy-account-selection'
+import { clearQuotaOnDevinAccountChange } from '../../devin/devin-quota-account'
 import { resolveProviderUsagePolicy } from './provider-usage-policy'
 
 export type ProviderAccountServices = {
@@ -38,6 +39,8 @@ export function createProviderAccountServices(
   const agentView = getClaudeAgentViewService()
   void agentView.reconcile(store.getSettings())
   const rateLimits = new RateLimitService()
+  clearQuotaOnDevinAccountChange(() => rateLimits.setDevinQuota(null))
+  rateLimits.setDisabledTuiAgents(store.getSettings().disabledTuiAgents)
   const codexRuntimeHome = new CodexRuntimeHomeService(store)
   const codexAccounts = new CodexAccountService(
     store,
@@ -101,6 +104,9 @@ export function createProviderAccountServices(
     store.getSettings()
   )
   store.onSettingsChanged((updates, settings) => {
+    if (updates.disabledTuiAgents !== undefined) {
+      rateLimits.setDisabledTuiAgents(settings.disabledTuiAgents)
+    }
     void agentView.reconcile(settings)
     if (
       'disabledTuiAgents' in updates ||

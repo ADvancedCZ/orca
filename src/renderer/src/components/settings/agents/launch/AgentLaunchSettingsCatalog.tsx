@@ -1,5 +1,3 @@
-import { useAppStateValue } from '@/store/retained-views/app-state-view'
-import { useAppStateValueWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
 import { AgentCliUpdateButton } from '@/components/agent-cli-update/AgentCliUpdateButton'
 
 import { AgentLaunchChoiceEditor } from '@/components/agent/launch-settings/AgentLaunchChoiceEditor'
@@ -7,7 +5,7 @@ import {
   agentChatPermissionModes,
   savedChatPermissionMode
 } from '../../../../../../shared/agent-launch/permissions/agent-chat-permission-support'
-import { useChatProgramFacts } from '@/lib/agent-session/launch/inventory/host-chat-program-acquisition'
+import { useInstalledAgentCatalog } from '@/lib/agent-session/launch/inventory/use-installed-agent-catalog'
 import { useMemo } from 'react'
 import { recomputeOn } from '@/lib/recompute-on'
 import type {
@@ -43,16 +41,7 @@ import {
 } from '../../../../../../shared/agent-launch/choices/tui-agent-launch-defaults'
 import { isTuiAgentEnabled } from '../../../../../../shared/agent-launch/catalog/tui-agent-selection'
 import { getAgentCatalog } from '@/lib/agent-catalog/agent-catalog'
-import {
-  readChatProgram,
-  resolveChatProgramContext
-} from '@/lib/agent-session/launch/inventory/host-chat-program'
-import { agentLaunchRouteStoreFor } from '@/lib/agent-session/launch/routing/agent-launch-route-input'
-import { readNativeDetectedAgents } from '@/store/slices/agent-inventory/local-detected-agent-store-state'
-import {
-  useDetectedAgents,
-  type AgentDetectionTarget
-} from '@/lib/agent-session/launch/inventory/useDetectedAgents'
+import type { AgentDetectionTarget } from '@/lib/agent-session/launch/inventory/useDetectedAgents'
 import { AgentLaunchDefaultsGroup } from '@/components/settings/agents/launch/AgentLaunchDefaultsGroup'
 import { DefaultAgentSetting } from '@/components/settings/agents/launch/DefaultAgentSetting'
 import { AgentDetectionCatalog } from '@/components/settings/agents/launch/AgentDetectionCatalog'
@@ -71,7 +60,6 @@ import {
 } from '@/runtime/native-chat/agent-catalogs/chat-provider-agents'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../../../shared/execution-host/execution-host'
 import { useTranslate } from '@/i18n/use-translate'
-import { chatProgramInstalled } from '../../../../../../shared/agent-launch/picker/agent-launch-picker-rows'
 
 export type AgentPermissionsRenderer = (props: AgentPermissionsSettingProps) => React.ReactNode
 
@@ -105,20 +93,11 @@ export function AgentLaunchSettingsCatalog({
   }
 }): React.JSX.Element {
   const t = useTranslate()
-  const {
-    detectedIds: detected,
-    detectionFailed,
-    isRefreshing,
-    refresh
-  } = useDetectedAgents(detectionTarget, 'all')
+  const { detection, installedHere, chatOnly, installedAgents } =
+    useInstalledAgentCatalog(detectionTarget)
+  const { detectedIds: detected, detectionFailed, isRefreshing, refresh } = detection
   const detectedIds = useMemo(() => (detected ? new Set(detected) : null), [detected])
   const hostAgentsVersion = useHostStructuredAgentsVersion()
-  const installedHere = useAppStateValue(readNativeDetectedAgents)
-  const workspace =
-    detectionTarget.kind === 'runtime'
-      ? { kind: 'git-worktree' as const, runtimeEnvironmentId: detectionTarget.environmentId }
-      : { kind: 'floating' as const }
-  useChatProgramFacts(workspace, detectionTarget.kind !== 'ssh')
   const chosen = settings.defaultTuiAgent
   // The chat-or-CLI choice is this computer's, so a paired host's page doesn't offer it.
   const chatAgents = local
@@ -127,27 +106,7 @@ export function AgentLaunchSettingsCatalog({
   const managedChatAgents = recomputeOn([hostAgentsVersion], () =>
     managedRuntimeChatAgents(LOCAL_EXECUTION_HOST_ID, undefined)
   )
-  // Agents whose chat program is here without their CLI, like a downloaded chat runtime, are installed for chat.
-  const chatOnlyKey = useAppStateValueWithHostStatuses((appState, statuses) => {
-    if (detectionTarget.kind === 'ssh') {
-      return ''
-    }
-    const state = agentLaunchRouteStoreFor(appState, statuses)
-    const context = resolveChatProgramContext(state, workspace)
-    const selectedDetected = detectionTarget.kind === 'runtime' ? detected : installedHere
-    return chatProviderAgents(context.executionHostId, statuses)
-      .filter(
-        (agent) =>
-          !selectedDetected?.includes(agent) &&
-          chatProgramInstalled(readChatProgram(statuses, agent, context, selectedDetected))
-      )
-      .join(' ')
-  })
-  const chatOnly = new Set(chatOnlyKey.split(' '))
   const catalog = getAgentCatalog()
-  const installedAgents = catalog.filter(
-    (agent) => detectedIds?.has(agent.id) || chatOnly.has(agent.id)
-  )
   const undetectedAgents = catalog.filter(
     (agent) =>
       !detectedIds?.has(agent.id) &&

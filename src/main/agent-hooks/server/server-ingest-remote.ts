@@ -1,6 +1,6 @@
 import { normalizeHostTurnRevision } from '../../../shared/agent-hook-listener/transport/agent-hook-interrupt-reconciliation'
 import { trackEmptyPaneKeyHook } from './server-transport-rules'
-import { restoreShedStatusFields } from '../../../shared/agent-hook-listener/transport/agent-hook-relay'
+import { restoreShedStatusFields } from '../../../shared/agent-hook-listener/transport/agent-hook-shed-fields'
 import {
   MAX_PANE_KEY_LEN,
   warnOnHookEnvOrVersionMismatch

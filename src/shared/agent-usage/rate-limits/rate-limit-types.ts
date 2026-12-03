@@ -1,3 +1,5 @@
+import type { TuiAgent } from '../../agent-launch/catalog/tui-agent'
+
 export type RateLimitWindow = {
   /** Percentage of the window consumed (0–100). */
   usedPercent: number
@@ -10,6 +12,12 @@ export type RateLimitWindow = {
 }
 
 export type ProviderRateLimitStatus = 'idle' | 'fetching' | 'ok' | 'error' | 'unavailable'
+
+export type DevinQuotaReading = {
+  daily: RateLimitWindow | null
+  weekly: RateLimitWindow | null
+  updatedAt: number
+}
 
 type ExtraUsageBalanceBase = {
   enabled: boolean
@@ -184,6 +192,9 @@ export type CursorAccountStatus = {
 }
 
 export type RateLimitState = {
+  /** Omitted by hosts that predate the enabled-agent roster. */
+  disabledTuiAgents?: readonly TuiAgent[]
+  devinQuota?: DevinQuotaReading | null
   claude: ProviderRateLimits | null
   codex: ProviderRateLimits | null
   opencodeGo: ProviderRateLimits | null

@@ -5613,6 +5613,12 @@
             "gotIt": "知道了"
           },
           "UsageRosterPanel": {
+            "enabledAgents": "已启用的代理",
+            "noEnabledAgents": "尚未启用任何代理",
+            "resetDate": "重置时间 {{time}}",
+            "dailyLimit": "每日额度",
+            "weeklyLimit": "每周额度",
+            "devinEmpty": "请登录 Devin CLI，然后刷新用量以查看账户配额。",
             "wslUsageNotShown": "WSL 使用量暂不显示",
             "title": "使用量",
             "openDetails": "查看使用详情",

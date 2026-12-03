@@ -46,7 +46,8 @@ export abstract class OrcaRuntimeWithOnPtyData extends OrcaRuntimeWithPreparePty
     data: string,
     outputSequence: number,
     forwardQueryReplies?: boolean,
-    preScanned?: PreScannedHeadlessTerminalChunk
+    preScanned?: PreScannedHeadlessTerminalChunk,
+    liveObservedAt?: number
   ): void
   protected abstract getOrCreatePtyWorktreeRecord(ptyId: string): RuntimePtyWorktreeRecord | null
   protected abstract scheduleWaitBlockedCheck(ptyId: string, appendedText: string, at: number): void
@@ -131,10 +132,17 @@ export abstract class OrcaRuntimeWithOnPtyData extends OrcaRuntimeWithPreparePty
     // Hydrate before tracking live data: publish the seeded state/chain first or a late seed could overwrite live bytes.
     this.maybeHydrateHeadlessFromRenderer(ptyId)
     // The shared tracker processes every title in byte order, preserving coalesced working-to-idle transitions (#1083).
-    this.trackHeadlessTerminalData(ptyId, data, outputSequence, forwardQueryReplies, {
-      escapeTail,
-      ...(oscScan.headlessOscTitle ? { oscTitle: oscScan.headlessOscTitle } : {})
-    })
+    this.trackHeadlessTerminalData(
+      ptyId,
+      data,
+      outputSequence,
+      forwardQueryReplies,
+      {
+        escapeTail,
+        ...(oscScan.headlessOscTitle ? { oscTitle: oscScan.headlessOscTitle } : {})
+      },
+      at
+    )
 
     const pty = this.getOrCreatePtyWorktreeRecord(ptyId)
     const leaves = this.getLeavesForPty(ptyId)
