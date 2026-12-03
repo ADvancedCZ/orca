@@ -6609,7 +6609,7 @@
             "resetDate": "Reset {{time}}",
             "dailyLimit": "Daily limit",
             "weeklyLimit": "Weekly limit",
-            "devinEmpty": "Sign in to the Devin CLI, then refresh Usage to check your account quota.",
+            "devinEmpty": "Refresh Usage or run /usage in a Devin terminal to check your account quota.",
             "wslUsageNotShown": "WSL usage isn't shown yet",
             "title": "Usage",
             "openDetails": "Open usage details",

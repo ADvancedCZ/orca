@@ -186,20 +186,22 @@ function getWindowSectionLabel(
 
 // Tooltips invert the theme; use background text tokens for legible primary and secondary content.
 
-function ProviderRateLimitWindowSection({
+export function ProviderRateLimitWindowSection({
   window,
   label,
-  textClass,
-  mutedClass,
-  emptyBarClass,
+  fallbackCaption,
+  textClass = 'text-foreground',
+  mutedClass = 'text-muted-foreground',
+  emptyBarClass = 'bg-muted',
   usagePercentageDisplay,
   now
 }: {
   window: RateLimitWindow | null
   label: string
-  textClass: string
-  mutedClass: string
-  emptyBarClass: string
+  fallbackCaption?: string | null
+  textClass?: string
+  mutedClass?: string
+  emptyBarClass?: string
   usagePercentageDisplay: UsagePercentageDisplay
   now: number
 }): React.JSX.Element | null {
@@ -208,7 +210,7 @@ function ProviderRateLimitWindowSection({
   if (!window) {
     return null
   }
-  const caption = formatResetsInCaption(window.resetsAt, now, intlLocale, t)
+  const caption = formatResetsInCaption(window.resetsAt, now, intlLocale, t) ?? fallbackCaption
 
   return (
     <div className="space-y-1.5" data-usage-window={label}>

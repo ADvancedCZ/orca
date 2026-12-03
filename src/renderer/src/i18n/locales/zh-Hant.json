@@ -6350,7 +6350,7 @@
             "resetDate": "重設時間 {{time}}",
             "dailyLimit": "每日額度",
             "weeklyLimit": "每週額度",
-            "devinEmpty": "請登入 Devin CLI，然後重新整理用量以查看帳戶配額。",
+            "devinEmpty": "重新整理用量，或在 Devin 終端機中執行 /usage 查看帳戶配額。",
             "wslUsageNotShown": "尚未顯示 WSL 用量",
             "title": "用量",
             "openDetails": "開啟用量詳細資訊",
