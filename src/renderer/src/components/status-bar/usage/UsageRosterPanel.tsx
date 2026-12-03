@@ -175,13 +175,15 @@ export function UsageRosterPanel({
 }): React.JSX.Element {
   const t = useTranslate()
   // Why: one boundary-scheduled clock keeps every open row current without per-provider timers.
-  const now = useResetCountdownClock(
-    providers.flatMap((provider) =>
+  const now = useResetCountdownClock([
+    devinQuota?.daily?.resetsAt,
+    devinQuota?.weekly?.resetsAt,
+    ...providers.flatMap((provider) =>
       getUsageWindowSections(provider).flatMap((section) =>
         section.window ? [section.window.resetsAt] : []
       )
     )
-  )
+  ])
   // Why primary-only: a spent Fable/MCP window must not push a healthy provider to the top.
   const maxUsedByProvider = new Map(
     providers.map((provider) => [provider, providerPrimaryMaxUsed(provider, t)])
@@ -301,6 +303,9 @@ export function UsageRosterPanel({
           key={agent}
           agent={agent}
           devin={devinQuota}
+          mode={statusBarUsageMode}
+          now={now}
+          actionsAvailable={actionsAvailable}
           ownerUnreachable={ownerUnreachable}
           display={display}
         />

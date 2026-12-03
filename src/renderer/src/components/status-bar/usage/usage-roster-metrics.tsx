@@ -13,9 +13,44 @@ import {
   getTopScopedSection,
   getUrgentScopedSection,
   getUsageHeadlineSection,
+  shortUsageLabel,
+  usedSections,
   type UsageSection
 } from './usage-headline-sections'
 import { UsageBar, UsageValue } from './usage-meter'
+import { formatWindowLabel } from './rate-limit-window-localized-label'
+
+export function CompactUsageMetric({
+  label,
+  usedPercent,
+  display
+}: {
+  label: string
+  usedPercent?: number
+  display: UsagePercentageDisplay
+}): React.JSX.Element {
+  return (
+    <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap" title={label}>
+      <span className="truncate text-2xs text-muted-foreground">{label}</span>
+      {usedPercent === undefined ? (
+        <span className="text-xs text-muted-foreground">—</span>
+      ) : (
+        <>
+          <UsageBar
+            usedPercent={usedPercent}
+            display={display}
+            className="h-[5px] w-5 shrink-0 @max-[400px]:hidden"
+          />
+          <UsageValue
+            usedPercent={usedPercent}
+            display={display}
+            className="text-xs font-medium text-foreground"
+          />
+        </>
+      )}
+    </span>
+  )
+}
 
 export function DetailMetric({
   section,
@@ -34,7 +69,7 @@ export function DetailMetric({
       title={title}
       className="flex shrink-0 items-center gap-1.5"
     >
-      <span className="text-[10px] text-muted-foreground">{label}</span>
+      <span className="text-3xs text-muted-foreground">{label}</span>
       <UsageBar
         usedPercent={section.window.usedPercent}
         display={display}
@@ -43,7 +78,7 @@ export function DetailMetric({
       <UsageValue
         usedPercent={section.window.usedPercent}
         display={display}
-        className="text-[11px]"
+        className="text-2xs text-foreground"
       />
     </span>
   )
@@ -81,6 +116,26 @@ export function RowUsageSummary({
 }): React.JSX.Element {
   const t = useTranslate()
   const intlLocale = useIntlLocale()
+  if (p.provider === 'antigravity') {
+    const fiveHours = 5 * 60
+    const sessions = usedSections(p, t).filter(({ window }) => window.windowMinutes === fiveHours)
+    return (
+      <span className="ml-auto flex min-w-0 items-center gap-3">
+        {sessions.length ? (
+          sessions.map((section) => (
+            <CompactUsageMetric
+              key={section.label}
+              label={shortUsageLabel(p, section, false, t)}
+              usedPercent={section.window.usedPercent}
+              display={display}
+            />
+          ))
+        ) : (
+          <CompactUsageMetric label={formatWindowLabel(fiveHours)} display={display} />
+        )}
+      </span>
+    )
+  }
   const headline = getUsageHeadlineSection(p, t)
   if (!headline) {
     // Why: a Fable/MCP-only reading is still a reading; show it where the value goes, at any level.

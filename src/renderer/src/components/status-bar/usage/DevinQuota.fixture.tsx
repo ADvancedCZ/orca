@@ -5,9 +5,14 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
-import type { DevinQuotaReading } from '../../../../../shared/agent-usage/rate-limits/rate-limit-types'
+import type {
+  DevinQuotaReading,
+  ProviderRateLimits
+} from '../../../../../shared/agent-usage/rate-limits/rate-limit-types'
 import type { UsagePercentageDisplay } from '../../../../../shared/agent-usage/display/usage-percentage-display'
 import { UsageRosterPanel } from './UsageRosterPanel'
+import { ProviderDetailsMenu } from './ProviderDetailsMenu'
+import { getDefaultSettings } from '../../../../../shared/orca-profiles/constants'
 
 const OBSERVED_AT = Date.UTC(2026, 10, 30, 8)
 const PRO: DevinQuotaReading = {
@@ -31,8 +36,15 @@ const WEEKLY_ONLY: DevinQuotaReading = {
   updatedAt: OBSERVED_AT
 }
 const noop = (): void => {}
+const EMPTY_PROVIDERS: ProviderRateLimits[] = []
 
-function Panel({ quota }: { quota?: DevinQuotaReading | null }) {
+function Panel({
+  quota,
+  providers = EMPTY_PROVIDERS
+}: {
+  quota?: DevinQuotaReading | null
+  providers?: ProviderRateLimits[]
+}) {
   const display = useAppStore((s) => s.usagePercentageDisplay)
   const mode = useAppStore((s) => s.statusBarUsageMode)
   const setMode = useAppStore((s) => s.setStatusBarUsageMode)
@@ -46,7 +58,15 @@ function Panel({ quota }: { quota?: DevinQuotaReading | null }) {
           className="w-[440px] max-w-[calc(100vw-1rem)]"
         >
           <UsageRosterPanel
-            providers={[]}
+            providers={providers}
+            renderRow={(p, row) => (
+              <ProviderDetailsMenu
+                provider={p}
+                asSubmenu
+                ariaLabel={p.provider}
+                triggerContent={row}
+              />
+            )}
             otherAgents={['devin']}
             hasOwnerRoster
             devinQuota={quota}
@@ -80,6 +100,43 @@ export const proRemaining = fixture(PRO, 'remaining')
 export const weeklyOnly = fixture(WEEKLY_ONLY)
 export const unavailable = fixture(null)
 export const olderHost = fixture()
+
+const antigravity: ProviderRateLimits = {
+  provider: 'antigravity',
+  status: 'ok',
+  error: null,
+  updatedAt: OBSERVED_AT,
+  session: null,
+  weekly: null,
+  buckets: ['Gemini models', 'Claude and GPT models'].flatMap((group, i) => [
+    {
+      group,
+      name: `${group} weekly`,
+      usedPercent: i === 0 ? 37 : 50,
+      windowMinutes: 10080,
+      resetsAt: null,
+      resetDescription: null
+    },
+    {
+      group,
+      name: `${group} 5h`,
+      usedPercent: i === 0 ? 2 : 0,
+      windowMinutes: 300,
+      resetsAt: null,
+      resetDescription: null
+    }
+  ])
+}
+
+export const compactRoster = defineFixture({
+  width: 920,
+  store: {
+    settings: { ...getDefaultSettings('/tmp'), uiLanguage: 'zh' },
+    usagePercentageDisplay: 'used',
+    statusBarUsageMode: 'compact'
+  },
+  render: () => <Panel quota={PRO} providers={[antigravity]} />
+})
 
 // A local /usage capture is optional and lives outside version control.
 const captures = import.meta.glob<DevinQuotaReading>(
